@@ -1,0 +1,196 @@
+// Browser test for the designer (headless Chromium via Playwright).
+//   python3 -m http.server <port> --directory <repo> &     then
+//   NODE_PATH=<a node_modules with playwright> node test/browser-designer.mjs http://localhost:<port>/ [out-dir]
+// Drags a gauge from the palette, checks grid and edge snapping, nudges, undo/redo, adds text, picks a cutout, saves,
+// reloads, loads the saved panel back, downloads the laser SVG and checks it, then screenshots the page at two sizes,
+// every vehicle preset and a sheet of every designer gauge. Prints pass/fail; exits 1 on any failure.
+// require() honors NODE_PATH (ESM imports don't), so a shared Playwright install works.
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+
+// `node --test` loads every file in test/: do nothing unless run directly with a URL.
+if (process.argv[1]?.endsWith('browser-designer.mjs') && process.argv[2]) await run(process.argv[2], process.argv[3] || 'shots');
+
+async function run(base, out) {
+  mkdirSync(out, { recursive: true });
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  let pass = 0, fail = 0;
+  const check = (name, ok, info = '') => { if (ok) pass++; else fail++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info ? '  ' + info : ''}`); };
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 760 }, acceptDownloads: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const wait = (ms = 250) => page.waitForTimeout(ms);
+  const L = () => page.evaluate(() => JSON.parse(JSON.stringify(window.designer.layout)));
+  const ready = async () => { await page.waitForFunction(() => window.designer, null, { timeout: 30000 }); await page.evaluate(() => window.designer.ready); await wait(400); };
+  const near = (a, b, eps = 0.01) => Math.abs(a - b) < eps;
+
+  // ---- 1. loads, no page scrolling, panes scroll inside
+  await page.goto(base);
+  await ready();
+  for (const [w, h] of [[1440, 760], [1280, 700]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await wait(400);
+    const m = await page.evaluate(() => ({
+      sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight,
+      pal: getComputedStyle(document.querySelector('.palette')).overflowY, palScroll: document.querySelector('.palette').scrollHeight > document.querySelector('.palette').clientHeight,
+      header: document.querySelector('.bar').getBoundingClientRect().height,
+    }));
+    check(`${w}x${h}: no page scrolling`, m.sw <= m.iw && m.sh <= m.ih, JSON.stringify(m));
+    check(`${w}x${h}: palette scrolls inside`, m.pal === 'auto' && m.palScroll);
+    check(`${w}x${h}: header is one row`, m.header < 50, `${m.header}px`);
+    await page.screenshot({ path: `${out}/designer-${w}x${h}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 760 });
+  await wait(300);
+  check('storage opened with IndexedDB', (await page.evaluate(() => window.designer.store?.backend)) === 'indexeddb');
+  const painted = await page.evaluate(() => {
+    const c = document.getElementById('panel');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set();
+    for (let i = 0; i < d.length; i += 4 * 211) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+    return seen.size;
+  });
+  check('the starter panel is drawn (many colors on the canvas)', painted > 20, `${painted} colors`);
+  check('every palette entry has a picture', await page.evaluate(() => [...document.querySelectorAll('.gauge-item canvas')].length === document.querySelectorAll('.gauge-item').length && document.querySelectorAll('.gauge-item').length >= 41));
+
+  // ---- 2. new panel, drag a gauge from the palette, grid snap
+  await page.click('#new-btn');
+  await wait();
+  check('New gives an empty panel', (await L()).items.length === 0);
+  const screen = (x, y) => page.evaluate(([x, y]) => window.designer.view.toScreen(x, y), [x, y]);
+  const canvasBox = await page.locator('#panel').boundingBox();
+  const [tx, ty] = await screen(80, 70);                                // a spot away from the panel's center lines
+  await page.dragAndDrop('[data-type="speedometer"]', '#panel', { targetPosition: { x: tx - canvasBox.x + 3, y: ty - canvasBox.y + 2 } });
+  await wait();
+  let lay = await L();
+  const g1 = lay.items[0];
+  check('drag from palette adds the gauge', lay.items.length === 1 && g1?.type === 'speedometer', JSON.stringify(g1));
+  const pitch = lay.grid.pitch;
+  check('dropped gauge snapped to the grid', g1 && near(g1.x / pitch, Math.round(g1.x / pitch)) && near(g1.y / pitch, Math.round(g1.y / pitch)), `${g1?.x}, ${g1?.y}, pitch ${pitch}`);
+
+  // ---- 3. add a second gauge by clicking, then drag it so its top edge snaps to the first one's
+  await page.click('[data-type="clock"]');
+  await wait();
+  lay = await L();
+  const g2 = lay.items.find((i) => i.type === 'clock');
+  check('click on a palette entry adds the gauge in a free spot', !!g2 && (g2.x >= g1.x + g1.w || g2.y >= g1.y + g1.h));
+  const [sx, sy] = await screen(g2.x + g2.w / 2, g2.y + g2.h / 2);
+  const target = { x: g1.x + g1.w + 30, y: g1.y + 1.3 };                 // aim 1.3 mm below the first one's top edge
+  const [ex, ey] = await screen(target.x + g2.w / 2, target.y + g2.h / 2);
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move((sx + ex) / 2, (sy + ey) / 2, { steps: 4 });
+  await page.mouse.move(ex, ey, { steps: 6 });
+  const guides = await page.evaluate(() => window.designer.view.guides.length);
+  await page.mouse.up();
+  await wait();
+  lay = await L();
+  const g2b = lay.items.find((i) => i.id === g2.id);
+  check('dragged gauge snapped its top edge to the other gauge', near(g2b.y, g1.y), `${g2b.y} vs ${g1.y}`);
+  check('a guide line showed while dragging', guides > 0, `${guides} guides`);
+
+  // ---- 4. nudge, undo, redo, rotate
+  const x0 = g2b.x;
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  lay = await L();
+  check('arrow keys nudge 1/32 in, Shift 1/4 in', near(lay.items.find((i) => i.id === g2.id).x - x0, 25.4 / 32 + 6.35), `${lay.items.find((i) => i.id === g2.id).x - x0}`);
+  await page.keyboard.press('Control+z');
+  lay = await L();
+  check('Ctrl+Z undoes the nudges (one step)', near(lay.items.find((i) => i.id === g2.id).x, x0));
+  await page.keyboard.press('Control+Shift+z');
+  lay = await L();
+  check('Ctrl+Shift+Z redoes', !near(lay.items.find((i) => i.id === g2.id).x, x0));
+  await page.keyboard.press('r');
+  lay = await L();
+  check('R turns the selection 90 degrees', lay.items.find((i) => i.id === g2.id).rot === 90);
+  await page.keyboard.press('Control+z');
+
+  // ---- 5. engraving text with the Text tool
+  await page.click('[data-tool="text"]');
+  const [qx, qy] = await screen(60, 140);
+  await page.mouse.click(qx, qy);
+  await wait();
+  await page.fill('#sel-body [data-focus]', 'MASTER');
+  await wait();
+  lay = await L();
+  const t = lay.items.find((i) => i.kind === 'text');
+  check('Text tool adds engraving text you can type', t?.text === 'MASTER', JSON.stringify(t));
+
+  // ---- 6. a physical cutout for the speedometer
+  const [g1x, g1y] = await screen(g1.x + g1.w / 2, g1.y + 3);
+  await page.mouse.click(g1x, g1y);
+  await wait();
+  await page.selectOption('#sel-body select[aria-label="Physical cutout"]', 'round-80');
+  await wait();
+  lay = await L();
+  const g1p = lay.items.find((i) => i.id === g1.id);
+  check('picking the 3 1/8 in cutout sizes the gauge to its 3.25 in bezel', g1p.profile === 'round-80' && near(g1p.w, 82.55) && near(g1p.h, 82.55), `${g1p.w}`);
+
+  // ---- 7. save, reload, load
+  await page.fill('#panel-body .field input[type="text"]', 'Browser test panel');
+  await page.click('#save-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#saved-body li[data-id]').length === 1, null, { timeout: 10000 });
+  check('Save lists the panel under Saved panels', true);
+  check('the save chip says Saved', (await page.textContent('#save-state')) === 'Saved');
+  const savedItems = (await L()).items.length;
+  await page.reload();
+  await ready();
+  check('after reload the draft is back', (await L()).name === 'Browser test panel');
+  check('after reload the saved panel is still listed (IndexedDB)', await page.locator('#saved-body li[data-id]').count() === 1);
+  await page.click('#new-btn');
+  await wait();
+  check('New after reload is empty', (await L()).items.length === 0);
+  await page.click('#saved-body li[data-id] button:has-text("Load")');
+  await wait(400);
+  lay = await L();
+  check('Load brings the saved panel back', lay.name === 'Browser test panel' && lay.items.length === savedItems, `${lay.items.length} items`);
+  check('loaded panel counts as saved', (await page.textContent('#save-state')) === 'Saved');
+
+  // ---- 8. export the laser SVG and check it
+  await page.click('#export-btn');
+  await wait();
+  const warnText = await page.textContent('#laser-warnings');
+  check('export dialog warns about the gauge without a cutout', /1 gauge has no physical profile/.test(warnText) && /Clock/.test(warnText), warnText.slice(0, 160));
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#laser-btn')]);
+  const svg = readFileSync(await download.path(), 'utf8');
+  const W = (await L()).panel.width;
+  check('laser SVG file name', /browser-test-panel-laser-mm\.svg$/.test(download.suggestedFilename()), download.suggestedFilename());
+  check('laser SVG is real size in mm', svg.includes(`width="${Math.round(W * 1000) / 1000}mm"`) || new RegExp(`width="${W.toFixed(1)}`).test(svg), svg.slice(0, 200));
+  check('laser SVG has a red CUT layer with the cutout and 4 screw holes', /<g id="CUT"[^>]*stroke="#ff0000"/.test(svg) && svg.includes(`${g1.id}-cutout`) && (svg.match(new RegExp(`${g1.id}-hole-`, 'g')) || []).length === 4);
+  check('laser SVG has a black ENGRAVE layer with the text', /<g id="ENGRAVE"[^>]*stroke="#000000"/.test(svg) && svg.includes('>MASTER</text>'));
+  const [pngDl] = await Promise.all([page.waitForEvent('download'), page.click('#png-btn')]);
+  check('PNG picture downloads', /\.png$/.test(pngDl.suggestedFilename()) && readFileSync(await pngDl.path()).subarray(1, 4).toString() === 'PNG');
+  await page.click('#export-dialog [data-close]');
+
+  // ---- 9. every vehicle preset: tidy screenshot (checked by eye), no errors
+  const ids = await page.$$eval('#preset-select option', (o) => o.map((x) => x.value).filter(Boolean));
+  for (const id of ids) {
+    await page.selectOption('#preset-select', id);
+    await wait(350);
+    await page.locator('.canvas-wrap').screenshot({ path: `${out}/preset-${id}.png` });
+  }
+  check('15 vehicle presets load', ids.length === 15, `${ids.length}`);
+  await page.keyboard.press('Control+z');
+  await wait();
+  check('Ctrl+Z after a preset returns to the previous panel', (await L()).name !== 'Quadcopter drone');
+  await page.selectOption('#preset-select', 'classic-trainer');
+  await wait(300);
+  await page.screenshot({ path: `${out}/designer-classic-trainer.png` });
+
+  // ---- 10. gauge sheet
+  const sheet = await context.newPage();
+  await sheet.goto(new URL('test/gauge-sheet.html', base).href);
+  await sheet.waitForFunction(() => window.sheetDone, null, { timeout: 20000 });
+  const parts = await sheet.$$('.page');
+  for (let i = 0; i < parts.length; i++) await parts[i].screenshot({ path: `${out}/gauge-sheet-${i + 1}.png` });
+  check('gauge sheet drawn', parts.length >= 3);
+
+  check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}

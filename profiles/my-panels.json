@@ -1,0 +1,14 @@
+{
+  "about": "Measured cutout profiles for your own physical panels. Empty on purpose: fill in real measurements, never guesses. See README, 'Your own profiles'. Same fields as the standard profiles in app/profiles.js; positions are relative to the part's center, +y down.",
+  "example": {
+    "id": "my-switch-panel",
+    "name": "My USB switch panel (measured)",
+    "units": "mm",
+    "bezel": { "shape": "rect", "width": 0, "height": 0, "radius": 0 },
+    "cutout": { "shape": "rect", "width": 0, "height": 0, "radius": 0 },
+    "holes": { "diameter": 0, "positions": [] },
+    "sources": [{ "title": "Measured with calipers by <name>, <date>", "url": "" }],
+    "verify": true
+  },
+  "profiles": []
+}

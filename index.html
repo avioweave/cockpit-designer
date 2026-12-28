@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>AvioWeave Cockpit Designer</title>
+<meta name="description" content="Design cockpit and vehicle dashboards by drag and drop, then export an SVG to laser cut and engrave a real panel.">
+<link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1 title="AvioWeave Cockpit Designer">AvioWeave <span>Cockpit Designer</span></h1>
+  <div class="group">
+    <button id="new-btn" type="button" title="Start an empty panel">New</button>
+    <label class="sr" for="preset-select">Vehicle preset</label>
+    <select id="preset-select" title="Start from a vehicle preset"><option value="">Vehicle preset...</option></select>
+  </div>
+  <div class="group">
+    <button id="undo-btn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo">&#x21B6; Undo</button>
+    <button id="redo-btn" type="button" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">&#x21B7; Redo</button>
+  </div>
+  <div class="group">
+    <button id="save-btn" type="button" class="primary" title="Save this panel in this browser (Ctrl+S)">Save</button>
+    <span id="save-state" class="chip" title="Whether this panel's latest changes are saved in this browser">Not saved</span>
+    <button id="export-btn" type="button" title="Laser SVG, pictures, JSON">Export...</button>
+  </div>
+  <div class="group demo">
+    <button id="demo-btn" type="button" aria-pressed="true" title="Make the gauges move with pretend numbers">Demo run</button>
+    <label class="sr" for="level">Gauge reading</label>
+    <input id="level" type="range" min="0" max="1" step="0.01" value="0.5" title="Move every gauge from low to high (stops the demo run)">
+  </div>
+</header>
+
+<main class="work">
+  <aside class="pane palette" aria-label="Gauges and tools">
+    <div class="tools" role="group" aria-label="Tools">
+      <button type="button" data-tool="select" aria-pressed="true" title="Select and move (V)">Select</button>
+      <button type="button" data-tool="text" aria-pressed="false" title="Click the panel to add engraving text (T)">Text</button>
+      <button type="button" data-tool="line" aria-pressed="false" title="Drag on the panel to draw an engraved line (L)">Line</button>
+      <button type="button" data-tool="rect" aria-pressed="false" title="Drag on the panel to draw a rectangle (B)">Rect</button>
+    </div>
+    <label class="sr" for="search">Find a gauge</label>
+    <input id="search" type="search" placeholder="Find a gauge" autocomplete="off">
+    <p class="hint">Drag a gauge onto the panel, or click it to add it in a free spot.</p>
+    <div id="gauge-list" class="gauge-list"></div>
+  </aside>
+
+  <section class="stage" aria-label="Panel">
+    <div class="canvas-wrap"><canvas id="panel" tabindex="0" aria-label="Panel layout. Arrow keys move the selection."></canvas></div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <aside class="pane props" aria-label="Properties">
+    <details open id="sel-section"><summary>Selection</summary><div id="sel-body"></div></details>
+    <details open id="panel-section"><summary>Panel</summary><div id="panel-body"></div></details>
+    <details open id="saved-section"><summary>Saved panels</summary><div id="saved-body"></div></details>
+  </aside>
+</main>
+
+<dialog id="export-dialog" class="dialog" aria-labelledby="export-title">
+  <div class="dialog-head"><h2 id="export-title">Export</h2><button type="button" class="close" data-close aria-label="Close">&times;</button></div>
+  <div class="dialog-body">
+    <section>
+      <h3>Laser cut and engrave (SVG)</h3>
+      <p class="small">Real size. Red hairlines = <b>CUT</b> (cutouts, screw holes, panel outline). Black = <b>ENGRAVE</b> (text, lines). Check every cutout against your parts before cutting.</p>
+      <div class="row">
+        <span class="seg" role="group" aria-label="Laser file units">
+          <button type="button" data-laser-units="mm" aria-pressed="true">mm</button>
+          <button type="button" data-laser-units="in" aria-pressed="false">in</button>
+        </span>
+        <label class="check"><input id="face-outlines" type="checkbox"> Engrave gauge outlines</label>
+      </div>
+      <div id="laser-warnings" class="warn"></div>
+      <div class="row"><button id="laser-btn" type="button" class="primary">Download laser SVG</button></div>
+    </section>
+    <section>
+      <h3>Pictures</h3>
+      <div class="row">
+        <button id="png-btn" type="button">Download PNG</button>
+        <button id="picture-svg-btn" type="button">Download picture SVG</button>
+      </div>
+    </section>
+    <section>
+      <h3>Layout file (JSON)</h3>
+      <div class="row">
+        <button id="json-btn" type="button">Download layout JSON</button>
+        <button id="copy-json-btn" type="button">Copy layout JSON</button>
+        <label class="file-btn">Import JSON...<input id="import-input" type="file" accept=".json,application/json"></label>
+      </div>
+      <label class="sr" for="json-text">Layout JSON</label>
+      <textarea id="json-text" rows="5" spellcheck="false" placeholder="Or paste a layout JSON here and press Load pasted JSON"></textarea>
+      <div class="row"><button id="paste-json-btn" type="button">Load pasted JSON</button></div>
+      <p id="export-msg" class="small" role="status"></p>
+    </section>
+  </div>
+</dialog>
+
+<script type="module" src="app/main.js"></script>
+</body>
+</html>

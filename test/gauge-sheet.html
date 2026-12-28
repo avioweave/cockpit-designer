@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Gauge sheet - AvioWeave Cockpit Designer</title>
+<style>
+  body { background: #0d1013; color: #ccd; font: 12px system-ui, sans-serif; margin: 10px; }
+  .page { display: grid; grid-template-columns: repeat(4, 330px); gap: 6px; padding: 6px; background: #0d1013; }
+  .cell { display: grid; grid-template-columns: repeat(3, 105px); gap: 2px; }
+  .cell b { grid-column: 1 / -1; font-weight: 600; }
+  canvas { width: 105px; height: 105px; }
+</style>
+</head>
+<body>
+<!-- Every designer gauge at three readings (low, middle, high of its demo range). Used by the browser test to
+     write gauge-sheet images for a visual check. Open it through any static server. -->
+<div id="sheets"></div>
+<script type="module">
+  import { EXTRA_GAUGES } from '../src/gauges/index.js';
+  import { DEFAULT_STATE } from '../vendor/avioweave-cockpit/src/index.js';
+  import { drawGauge, GAUGES } from '../app/catalog.js';
+  import { levelState } from '../app/sim.js';
+  const per = 12;
+  const root = document.getElementById('sheets');
+  let page;
+  EXTRA_GAUGES.forEach((g, i) => {
+    if (i % per === 0) { page = document.createElement('div'); page.className = 'page'; root.append(page); }
+    const cell = document.createElement('div'); cell.className = 'cell';
+    const title = document.createElement('b'); title.textContent = `${g.title} (${g.type})`; cell.append(title);
+    for (const level of [0, 0.5, 1]) {
+      const c = document.createElement('canvas'); c.width = 210; c.height = 210;
+      drawGauge(c.getContext('2d'), 210, 210, g.type, { ...DEFAULT_STATE, ...levelState(level, [g]) }, {});
+      cell.append(c);
+    }
+    page.append(cell);
+  });
+  window.sheetDone = true;
+</script>
+</body>
+</html>

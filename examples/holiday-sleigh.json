@@ -1,0 +1,113 @@
+{
+  "format": "avioweave-cockpit-layout",
+  "version": 1,
+  "name": "Holiday sleigh",
+  "units": "in",
+  "panel": {
+    "width": 285.75,
+    "height": 181.356,
+    "radius": 6.35,
+    "color": "#4a1a1e"
+  },
+  "grid": {
+    "pitch": 6.35,
+    "show": true,
+    "snap": true
+  },
+  "items": [
+    {
+      "id": "g1",
+      "kind": "gauge",
+      "type": "reindeer-readiness",
+      "x": 12.7,
+      "y": 12.7,
+      "w": 82.55,
+      "h": 82.55,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "g2",
+      "kind": "gauge",
+      "type": "magic-level",
+      "x": 101.6,
+      "y": 12.7,
+      "w": 82.55,
+      "h": 82.55,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "g3",
+      "kind": "gauge",
+      "type": "nice-list",
+      "x": 190.5,
+      "y": 12.7,
+      "w": 82.55,
+      "h": 82.55,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "g4",
+      "kind": "gauge",
+      "type": "altimeter",
+      "x": 44.45,
+      "y": 102.87,
+      "w": 57.15,
+      "h": 57.15,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "g5",
+      "kind": "gauge",
+      "type": "heading",
+      "x": 114.3,
+      "y": 102.87,
+      "w": 57.15,
+      "h": 57.15,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "g6",
+      "kind": "gauge",
+      "type": "clock",
+      "x": 184.15,
+      "y": 102.87,
+      "w": 57.15,
+      "h": 57.15,
+      "rot": 0,
+      "profile": null,
+      "options": {}
+    },
+    {
+      "id": "t1",
+      "kind": "text",
+      "x": 12.7,
+      "y": 165.608,
+      "w": 260.35,
+      "h": 7.112,
+      "rot": 0,
+      "text": "SLEIGH ONE",
+      "size": 4.318,
+      "align": "center",
+      "font": "sans-serif"
+    },
+    {
+      "id": "l1",
+      "kind": "line",
+      "x1": 107.156,
+      "y1": 174.752,
+      "x2": 178.594,
+      "y2": 174.752,
+      "width": 0.4
+    }
+  ]
+}
