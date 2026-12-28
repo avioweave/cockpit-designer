@@ -11,7 +11,7 @@
 // normalizeConfig() returns a NEW object in one fixed shape, or throws a ConfigError whose message says
 // exactly what is wrong (the demo shows that message under the JSON editor).
 
-import { GAUGES } from './gauges/index.js';
+import { GAUGES } from './gauges/registry.js';
 
 export class ConfigError extends Error {
   constructor(message) { super(message); this.name = 'ConfigError'; }
@@ -58,7 +58,10 @@ function normalizeGauge(g, i) {
   if (typeof g === 'string') g = { type: g };       // "airspeed" is short for { "type": "airspeed" }
   if (!isObject(g)) fail(`gauges[${i}] must be a gauge name or an object with a "type"`);
   if (typeof g.type !== 'string' || !GAUGES[g.type]) {
-    fail(`gauges[${i}]: unknown gauge type "${g.type}". Known types: ${Object.keys(GAUGES).join(', ')}`);
+    const known = Object.keys(GAUGES);
+    fail(`gauges[${i}]: unknown gauge type "${g.type}". ` + (known.length
+      ? `Known types: ${known.join(', ')}`
+      : 'No gauges are registered yet: import the gauges you use and registerGauge() them (or import gauges/all.js)'));
   }
   if (g.options !== undefined && !isObject(g.options)) fail(`gauges[${i}].options must be an object`);
   const out = { type: g.type, span: g.span === undefined ? [1, 1] : pair(g.span, 'span', i), options: { ...(g.options || {}) } };

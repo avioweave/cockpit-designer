@@ -68,8 +68,11 @@ export function dashboardSize(config, grid, available = {}) {
     const cell = (width - 2 * config.padding - (grid.columns - 1) * config.gap) / grid.columns;
     height = s.height || 2 * config.padding + grid.rows * cell + (grid.rows - 1) * config.gap;
   }
-  // shrink (keeping the shape) to fit maxWidth / maxHeight
-  const k = Math.min(1, s.maxWidth ? s.maxWidth / width : 1, s.maxHeight ? s.maxHeight / height : 1);
+  // shrink (keeping the shape) to fit maxWidth / maxHeight, and the room's height when it is given (mount option
+  // fit: 'contain'); an exact width x height is never shrunk by the room
+  const exact = s.width && s.height;
+  const roomH = !exact && available.height > 0 ? available.height / height : 1;
+  const k = Math.min(1, s.maxWidth ? s.maxWidth / width : 1, s.maxHeight ? s.maxHeight / height : 1, roomH);
   return { width: Math.round(width * k), height: Math.round(height * k) };
 }
 

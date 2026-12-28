@@ -4,6 +4,9 @@
 
 import { createLayout, makeItem } from './model.js';
 import { MM_PER_IN } from './units.js';
+import { PRESETS } from '../vendor/avioweave-cockpit/src/index.js';
+import { aspectOf } from './catalog.js';
+import { buildProfiles, bezelSizeMM } from './profiles.js';
 
 const IN = MM_PER_IN;
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -44,35 +47,76 @@ function build(spec) {
     const x1 = Math.max(...boxes.map((q) => q.x + q.w)) + 0.15, y1 = boxes.at(-1).y + boxes.at(-1).h + 0.15;
     layout.items.push(makeItem(layout, 'rect', { x: r3(x0 * IN), y: r3(y0 * IN), w: r3((x1 - x0) * IN), h: r3((y1 - y0) * IN), radius: r3(0.12 * IN), width: 0.5, layer: 'engrave' }));
   }
-  // name plate: engraved text with a short rule under it
+  namePlate(layout, spec, W, margin, y - rowGap);
+  return layout;
+}
+
+// Engraved name plate (text with a short rule under it) below `bottom` (in); sets the panel height.
+function namePlate(layout, spec, W, margin, bottom) {
   const plate = spec.plate ?? spec.name.toUpperCase();
-  const ty = y - rowGap + 0.22;
+  const ty = bottom + 0.22;
   layout.items.push(makeItem(layout, 'text', { text: plate, size: r3(0.17 * IN), x: r3(margin * IN), y: r3(ty * IN), w: r3((W - 2 * margin) * IN), h: r3(0.28 * IN), align: 'center' }));
   const lw = Math.min(3, W * 0.25);
   layout.items.push(makeItem(layout, 'line', { x1: r3(((W - lw) / 2) * IN), y1: r3((ty + 0.36) * IN), x2: r3(((W + lw) / 2) * IN), y2: r3((ty + 0.36) * IN), width: 0.4 }));
   layout.panel.height = r3((ty + 0.62) * IN);
+}
+
+// The cell grid of a cockpit-library preset (columns, rows, cell/span), laid out at real size: every cell is
+// `cell` inches square with `gap` between cells (rowHeights can make some rows lower). Each gauge sits in the
+// middle of its cells: a round gauge with a fixed-size profile takes its bezel size, a rectangular gauge keeps
+// its frame's shape, as large as fits. So the designer's preset has the same gauges in the same places as the
+// library's. spec: { library: presetName, cell, gap, rowHeights: { row: inches }, profiles: { type: id } }
+export function libraryGrid(spec) {
+  const P = PRESETS[spec.library];
+  if (!P) throw new Error(`the cockpit library has no preset "${spec.library}"`);
+  const margin = 0.5, top = 0.5, { cell, gap } = spec;
+  const cols = P.columns, rows = P.rows;
+  const rowH = (r) => spec.rowHeights?.[r] ?? cell;
+  const rowY = (r) => top + Array.from({ length: r - 1 }, (_, i) => rowH(i + 1) + gap).reduce((a, b) => a + b, 0);
+  const W = cols * cell + (cols - 1) * gap + 2 * margin;
+  const layout = createLayout({ name: spec.name, units: 'in', panel: { width: r3(W * IN), height: 10, radius: r3(0.25 * IN), color: spec.color || '#20252b' } });
+  const profiles = buildProfiles();
+  const used = new Set();
+  const free = () => { for (let r = 1; r <= rows; r++) for (let c = 1; c <= cols; c++) if (!used.has(`${c},${r}`)) return [c, r]; return null; };
+  for (const raw of P.gauges) {
+    const g = typeof raw === 'string' ? { type: raw } : raw;
+    const [c, r] = g.cell || free();
+    const [sc, sr] = g.span || [1, 1];
+    for (let i = 0; i < sc; i++) for (let j = 0; j < sr; j++) used.add(`${c + i},${r + j}`);
+    const bx = margin + (c - 1) * (cell + gap), by = rowY(r);
+    const bw = sc * cell + (sc - 1) * gap;
+    const bh = rowY(r + sr - 1) + rowH(r + sr - 1) - by;
+    const options = g.options || {};
+    const profile = spec.profiles?.[g.type] ?? null;
+    const fixed = profile && bezelSizeMM(profiles.byId[profile]);
+    let w, h;
+    if (fixed) { w = fixed.w / IN; h = fixed.h / IN; } else {
+      const a = aspectOf(g.type, options);
+      w = Math.min(bw, bh * a); h = w / a;
+    }
+    layout.items.push(makeItem(layout, 'gauge', {
+      type: g.type, x: r3((bx + (bw - w) / 2) * IN), y: r3((by + (bh - h) / 2) * IN), w: r3(w * IN), h: r3(h * IN), profile, options,
+    }));
+  }
+  namePlate(layout, spec, W, margin, rowY(rows) + rowH(rows));
   return layout;
 }
 
 export const VEHICLES = [
   {
-    id: 'classic-trainer', name: 'Classic trainer',
-    about: 'The classic "six pack" of flight instruments with engine gauges below, on 3 1/2 in centers. Every gauge has a physical cutout profile, so this one is ready to cut.',
-    rows: [
-      { size: 3.25, profile: 'round-80', items: ['airspeed', 'attitude', 'altimeter'] },
-      { size: 3.25, profile: 'round-80', items: ['turn-coordinator', 'heading', 'vertical-speed'] },
-      { size: 2.375, profile: 'round-57', gap: 0.3, items: ['tachometer', 'oil', 'fuel', 'clock'] },
-    ],
+    id: 'classic-trainer', name: 'Classic trainer', library: 'classic-trainer', cell: 3.25, gap: 0.25, rowHeights: { 4: 1.25 },
+    about: 'The cockpit library\'s classic trainer at real size: the six pack in the standard T on 3 1/2 in centers, compass, clock, VOR, engine and electrical gauges, the key and the switch row. Flight instruments, the VOR and the tachometer cut 3 1/8 in holes; the small engine and electrical gauges 2 1/4 in holes.',
+    profiles: {
+      airspeed: 'round-80', attitude: 'round-80', altimeter: 'round-80', 'turn-coordinator': 'round-80', heading: 'round-80',
+      'vertical-speed': 'round-80', vor: 'round-80', tachometer: 'round-80',
+      clock: 'round-57', suction: 'round-57', ammeter: 'round-57', oil: 'round-57', fuel: 'round-57',
+    },
   },
   {
-    id: 'glass-trainer', name: 'Glass trainer',
-    about: 'A screen-style layout: a big attitude in the middle with speed and height beside it (a primary flight display), and an engine strip below. Engraved outlines mark the two screens.',
-    rows: [
-      { gap: 0.3, items: [{ type: 'airspeed', size: 2.5 }, { type: 'attitude', size: 4.5 }, { type: 'altimeter', size: 2.5 }] },
-      { gap: 0.6, items: [{ type: 'turn-coordinator', size: 2 }, { type: 'heading', size: 3 }, { type: 'vertical-speed', size: 2 }] },
-      { size: 2, gap: 0.3, items: ['tachometer', 'oil', 'fuel', 'flaps', 'clock'] },
-    ],
-    frames: [[0, 1], [2, 2]],
+    id: 'glass-trainer', name: 'Glass trainer', library: 'glass-trainer', cell: 2.375, gap: 0.25,
+    rowHeights: { 1: 1.634, 2: 1.634, 3: 1.634 },   // three rows exactly as tall as the screens' shape needs
+    about: 'The cockpit library\'s glass trainer at real size: the flight display (PFD) and moving map (MFD) as two screen cutouts, the autopilot, and 2 1/4 in standby instruments with the compass.',
+    profiles: { pfd: 'rect-custom', mfd: 'rect-custom', airspeed: 'round-57', attitude: 'round-57', altimeter: 'round-57' },
   },
   {
     id: 'helicopter', name: 'Helicopter',
@@ -188,5 +232,6 @@ export const VEHICLES = [
 
 export const vehicleLayout = (id) => {
   const v = VEHICLES.find((x) => x.id === id);
-  return v ? build(v) : null;
+  if (!v) return null;
+  return v.library ? libraryGrid(v) : build(v);
 };

@@ -155,7 +155,8 @@ export function makeItem(layout, kind, props = {}) {
 
 // Check a layout read from a file or a preset, fill in defaults, and return a clean copy.
 // Throws LayoutError with a plain message when something is wrong. `knownTypes` (optional) = gauge types.
-export function normalizeLayout(input, { knownTypes } = {}) {
+// `aliases` (optional) = { oldType: { type, options } } renames gauge types from older layouts (catalog.js).
+export function normalizeLayout(input, { knownTypes, aliases } = {}) {
   let obj = input;
   if (typeof obj === 'string') {
     try { obj = JSON.parse(obj); } catch { throw new LayoutError('That is not valid JSON.'); }
@@ -192,6 +193,11 @@ export function normalizeLayout(input, { knownTypes } = {}) {
     }
     if (it.kind === 'gauge') {
       if (typeof it.type !== 'string') throw new LayoutError(`${where}: a gauge needs a type.`);
+      const alias = aliases?.[it.type];
+      if (alias) {
+        it.type = alias.type;
+        if (it.options && typeof it.options === 'object' && !Array.isArray(it.options)) it.options = { ...(alias.options || {}), ...it.options };
+      }
       if (knownTypes && !knownTypes.includes(it.type)) throw new LayoutError(`${where}: there is no gauge called "${it.type}".`);
       if (it.profile !== null && typeof it.profile !== 'string') it.profile = null;
       if (!it.options || typeof it.options !== 'object' || Array.isArray(it.options)) it.options = {};

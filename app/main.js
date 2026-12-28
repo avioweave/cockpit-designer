@@ -4,7 +4,9 @@
 
 import { open as openStore } from '../vendor/anywhere-store/anywhere-store.js';
 import { DEFAULT_STATE } from '../vendor/avioweave-cockpit/src/index.js';
-import { GAUGES, drawGauge, gaugeList, searchGauges, gaugeTypes } from './catalog.js';
+import {
+  GAUGES, drawGauge, gaugeList, searchGauges, gaugeTypes, aspectOf, applyControl, mergeState, frameOf, controlsOf, TYPE_ALIASES,
+} from './catalog.js';
 import {
   createLayout, makeItem, normalizeLayout, bbox, moveItem, rotateItem, clone, newId, findFreeSpot,
   alignItems, distributeItems, LayoutError,
@@ -19,6 +21,7 @@ import { demoState, levelState } from './sim.js';
 import { PanelView } from './view.js';
 import { panelPNG, panelSVG } from './picture.js';
 import { toMM, show, nudgeStep, MM_PER_IN } from './units.js';
+import { VERSION } from './version.js';
 
 const KEY = 'avioweave-cockpit-designer';
 const LS_DRAFT = `${KEY}:draft`, LS_PREFS = `${KEY}:prefs`, LS_PROFILES = `${KEY}:profiles`;
@@ -45,6 +48,9 @@ let lastNudge = 0;
 const prefs = { snapObjects: true, cutLines: true, demo: true, level: 0.5, laserUnits: 'mm', faceOutlines: false, ...(ls.get(LS_PREFS) || {}) };
 let simT = 0;
 let gaugeState = { ...DEFAULT_STATE };
+// What you set with knobs, buttons and switches during Demo run. Laid over the pretend numbers, so a heading bug
+// you turned stays put while the airplane flies on. Kept until the page reloads.
+let controlState = {};
 
 const savePrefs = () => ls.set(LS_PREFS, prefs);
 const selected = () => layout.items.filter((it) => selection.has(it.id));
@@ -73,6 +79,10 @@ const app = {
     view.render();
   },
   dropGauge(type, x, y) { addGauge(type, { x, y }); },
+  // Knobs, buttons and switches work only during Demo run. Edit clicks always select and drag; Alt stays the
+  // "place freely" key while dragging, so it is not also a controls key.
+  controlsLive: () => prefs.demo && tool === 'select',
+  operate(item, control, input) { operateControl(item, control, input); },
   createAt(kind, x0, y0, x1, y1) { createDrawn(kind, x0, y0, x1, y1); },
 };
 const view = new PanelView($('panel'), app);
@@ -112,20 +122,27 @@ function defaultGaugeSize() {
   return Math.min(want, layout.panel.height * 0.45, layout.panel.width * 0.45);
 }
 
+// A gauge's box for a size: round gauges are square; rectangular ones keep their frame's shape, `size` wide
+// (but no taller than a round one would be).
+function gaugeBox(type, size, options = {}) {
+  const a = aspectOf(type, options);
+  return a >= 1 ? { w: Math.min(size * a, layout.panel.width * 0.9), h: Math.min(size * a, layout.panel.width * 0.9) / a } : { w: size * a, h: size };
+}
+
 function addGauge(type, at) {
   if (!GAUGES[type]) { status(`There is no gauge called "${type}".`); return; }
-  const size = defaultGaugeSize();
+  const { w, h } = gaugeBox(type, defaultGaugeSize());
   let pos;
   if (at) {
-    const box = { x: at[0] !== undefined ? at[0] : at.x, y: at[1] !== undefined ? at[1] : at.y, w: size, h: size };
-    box.x -= size / 2; box.y -= size / 2;
+    const box = { x: at[0] !== undefined ? at[0] : at.x, y: at[1] !== undefined ? at[1] : at.y, w, h };
+    box.x -= w / 2; box.y -= h / 2;
     const snap = snapMove(box, { others: layout.items.map(bbox), panel: layout.panel, grid: layout.grid, objects: prefs.snapObjects, threshold: 7 / view.scale });
     pos = { x: snap.x, y: snap.y };
   } else {
-    pos = findFreeSpot(layout, size, size, layout.grid.pitch || 6.35, layout.grid.pitch || 6.35);
+    pos = findFreeSpot(layout, w, h, layout.grid.pitch || 6.35, layout.grid.pitch || 6.35);
   }
   history.record(layout);
-  const it = makeItem(layout, 'gauge', { type, x: pos.x, y: pos.y, w: size, h: size });
+  const it = makeItem(layout, 'gauge', { type, x: pos.x, y: pos.y, w, h });
   layout.items.push(it);
   selection.clear(); selection.add(it.id);
   changed();
@@ -318,7 +335,7 @@ function renderSelection() {
   if (!sel.length) {
     body.append(
       el('p', { class: 'small', text: 'Nothing selected. Click an item on the panel, or drag across empty space to pick several.' }),
-      el('p', { class: 'small', text: 'Keys: arrows nudge (Shift = bigger), R turns, Del deletes, Ctrl+D duplicates, Ctrl+Z / Ctrl+Shift+Z undo and redo, Alt while dragging turns snapping off.' }));
+      el('p', { class: 'small', text: 'Keys: arrows nudge (Shift = bigger), R turns, Del deletes, Ctrl+D duplicates, Ctrl+Z / Ctrl+Shift+Z undo and redo, Alt while dragging turns snapping off. During Demo run, click or scroll a gauge\'s knobs, buttons and switches to work them.' }));
     return;
   }
   if (sel.length > 1) {
@@ -342,7 +359,15 @@ function renderSelection() {
 
   if (it.kind === 'gauge') {
     const g = GAUGES[it.type];
-    const typeSel = el('select', { on: { change: (e) => edit(() => { it.type = e.target.value; it.options = {}; }) } },
+    const typeSel = el('select', { on: { change: (e) => edit(() => {
+      it.type = e.target.value; it.options = {};
+      if (!it.profile || !bezelSizeMM(profiles.byId[it.profile] || {})) {        // take the new gauge's shape
+        const odd = (it.rot || 0) % 180 !== 0;
+        const box = gaugeBox(it.type, Math.max(it.w, it.h));
+        const [bw, bh] = odd ? [box.h, box.w] : [box.w, box.h];
+        Object.assign(it, { x: it.x + (it.w - bw) / 2, y: it.y + (it.h - bh) / 2, w: bw, h: bh });
+      }
+    }) } },
       gaugeList().map((q) => el('option', { value: q.type, selected: q.type === it.type }, `${q.title} (${q.category})`)));
     const profSel = el('select', { 'aria-label': 'Physical cutout', on: { change: (e) => edit(() => setProfile(it, e.target.value)) } },
       el('option', { value: '', selected: !it.profile }, 'None (screen only)'),
@@ -353,7 +378,10 @@ function renderSelection() {
       el('div', { class: 'field' }, el('span', { text: `X, Y (${u})` }), xy),
       el('div', { class: 'field' }, el('span', { text: `Size (${u})` }),
         p && bezelSizeMM(p) ? el('span', { class: 'small', text: `${show(it.w, u)} x ${show(it.h, u)}, set by the cutout` })
-          : pos('w', it.w, (v) => edit(() => { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; Object.assign(it, { w: v, h: v, x: cx - v / 2, y: cy - v / 2 }); }))),
+          : pos('w', it.w, (v) => edit(() => {
+            const cx = it.x + it.w / 2, cy = it.y + it.h / 2, k = it.h / it.w;   // width; height keeps the shape
+            Object.assign(it, { w: v, h: v * k, x: cx - v / 2, y: cy - (v * k) / 2 });
+          }))),
       el('div', { class: 'field' }, el('span', { text: 'Turn' }), rotateButtons([it])),
       el('div', { class: 'field' }, el('span', { text: 'Cutout' }), profSel),
       p ? el('p', { class: 'note', text: p.note || 'Verify against your part before cutting.' }) : el('p', { class: 'small', text: 'Screen only: no cutout in the laser file. Pick a cutout to make it a real instrument hole.' }));
@@ -452,11 +480,13 @@ function renderSaved() {
       el('div', {}, el('div', { class: 'name', text: s.name, title: s.name }), el('div', { class: 'meta', text: `${s.items} items, ${when}` })),
       el('div', { class: 'acts' }, el('button', { type: 'button', 'aria-label': `Load ${s.name}`, on: { click: () => loadSaved(s.id) } }, 'Load'), ...del)));
   }
-  body.append(list,
+  // the buttons go above the list, so a long list never pushes them out of sight
+  body.append(
     el('div', { class: 'row' },
       el('button', { type: 'button', on: { click: () => save(true) }, title: 'Save as a new entry, keeping the old one' }, 'Save as copy'),
       el('button', { type: 'button', on: { click: backupAll } }, 'Back up all'),
-      el('label', { class: 'file-btn' }, 'Restore backup...', el('input', { type: 'file', accept: '.json,application/json', on: { change: (e) => restoreBackup(e.target) } }))));
+      el('label', { class: 'file-btn' }, 'Restore backup...', el('input', { type: 'file', accept: '.json,application/json', on: { change: (e) => restoreBackup(e.target) } }))),
+    list);
 }
 
 // ---------------- save, load, storage ----------------
@@ -483,7 +513,7 @@ async function loadSaved(id) {
   const data = await store.load(id);
   if (!data) { status('That panel is gone.'); await refreshSaved(); return; }
   try {
-    const next = normalizeLayout(data);
+    const next = normalizeLayout(data, { aliases: TYPE_ALIASES });
     replaceLayout(next, { id, snap: JSON.stringify(next), message: `Loaded "${next.name}". Ctrl+Z goes back to the panel you had.` });
   } catch (err) { status(`Could not load: ${err.message}`); }
 }
@@ -550,7 +580,9 @@ function setProfiles(extra) {
 }
 
 // ---------------- export dialog ----------------
-function laserOptions() { return { units: prefs.laserUnits, faceOutlines: prefs.faceOutlines, profiles }; }
+function laserOptions() {
+  return { units: prefs.laserUnits, faceOutlines: prefs.faceOutlines, profiles, isRound: (it) => !frameOf(it.type, it.options || {}) };
+}
 
 function openExport() {
   const d = $('export-dialog');
@@ -590,7 +622,7 @@ function importLayoutText(text, source) {
   try {
     const obj = JSON.parse(text);
     if (obj && Array.isArray(obj.changes) && obj.appId) { $('export-msg').textContent = 'That is a saved-panels backup: use Restore backup under Saved panels.'; return; }
-    const next = normalizeLayout(obj, { knownTypes: gaugeTypes() });
+    const next = normalizeLayout(obj, { knownTypes: gaugeTypes(), aliases: TYPE_ALIASES });
     replaceLayout(next, { message: `Loaded "${next.name}" from ${source}. Ctrl+Z goes back.` });
     $('export-dialog').close();
   } catch (err) {
@@ -667,6 +699,19 @@ function redo() {
   status('Redone.');
 }
 
+// ---------------- knobs, buttons and switches ----------------
+function operateControl(item, control, input) {
+  const changes = applyControl(item.type, control, gaugeState, input, item.options || {});
+  if (!Object.keys(changes).length) return;
+  Object.assign(controlState, changes);
+  gaugeState = mergeState(gaugeState, changes);
+  view.render();
+  const shown = Object.entries(changes).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v * 100) / 100 : v}`).join(', ');
+  status(`${GAUGES[item.type]?.title || item.type}: ${control.label || control.id} -> ${shown}`);
+  // the key springs back from START to BOTH once the engine has started, as in the cockpit demo
+  if (changes.magnetos === 4) setTimeout(() => { if (controlState.magnetos === 4) { controlState.magnetos = 3; } }, 1000);
+}
+
 // ---------------- demo run ----------------
 let lastFrame = performance.now(), lastDraw = 0;
 function frame(now) {
@@ -676,10 +721,10 @@ function frame(now) {
   const clockNow = (() => { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); })();
   if (prefs.demo) {
     simT += dt;
-    gaugeState = { ...DEFAULT_STATE, ...demoState(simT, gauges, clockNow - simT) };
+    gaugeState = mergeState({ ...DEFAULT_STATE, ...demoState(simT, gauges, clockNow - simT) }, controlState);
     if (now - lastDraw > 33 && !view.drag) { view.render(); lastDraw = now; }
   } else {
-    const next = { ...DEFAULT_STATE, ...levelState(prefs.level, gauges, clockNow) };
+    const next = mergeState({ ...DEFAULT_STATE, ...levelState(prefs.level, gauges, clockNow) }, controlState);
     if (JSON.stringify(next) !== JSON.stringify(gaugeState)) { gaugeState = next; view.render(); }
   }
   requestAnimationFrame(frame);
@@ -689,6 +734,7 @@ function setDemo(on) {
   prefs.demo = on;
   savePrefs();
   $('demo-btn').setAttribute('aria-pressed', String(on));
+  $('panel').title = '';
 }
 
 // ---------------- wiring ----------------
@@ -706,7 +752,11 @@ function wire() {
   $('redo-btn').addEventListener('click', redo);
   $('save-btn').addEventListener('click', () => save());
   $('export-btn').addEventListener('click', openExport);
-  $('demo-btn').addEventListener('click', () => setDemo(!prefs.demo));
+  $('demo-btn').addEventListener('click', () => {
+    setDemo(!prefs.demo);
+    status(prefs.demo ? 'Demo run: click or scroll a knob, button or switch to work it (Shift = big steps). Clicks anywhere else still select and drag.'
+      : 'Demo run off: the slider sets every gauge; knobs and buttons rest until Demo run is on again.');
+  });
   $('level').value = prefs.level;
   $('level').addEventListener('input', (e) => { prefs.level = Number(e.target.value); setDemo(false); });
   document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -752,11 +802,12 @@ function wire() {
 }
 
 async function start() {
+  document.querySelector('.bar h1').title = `AvioWeave Cockpit Designer ${VERSION}`;
   wire();
   setDemo(prefs.demo);
   const draft = ls.get(LS_DRAFT);
   if (draft?.layout) {
-    try { layout = normalizeLayout(draft.layout); savedId = draft.savedId || null; savedSnap = draft.savedSnap || null; }
+    try { layout = normalizeLayout(draft.layout, { aliases: TYPE_ALIASES }); savedId = draft.savedId || null; savedSnap = draft.savedSnap || null; }
     catch { /* a damaged draft: keep the starter panel */ }
   }
   setProfiles(ls.get(LS_PROFILES) || []);
@@ -777,8 +828,9 @@ async function start() {
 }
 
 window.designer = {
+  version: VERSION,
   get layout() { return layout; }, set layout(v) { layout = v; changed(); },
   get selection() { return selection; }, get store() { return store; }, get savedId() { return savedId; },
-  get profiles() { return profiles; }, view, history, laser: () => laserSVG(layout, laserOptions()), refreshSaved,
+  get profiles() { return profiles; }, get state() { return gaugeState; }, controlsOf: (t, o) => controlsOf(t, o), view, history, laser: () => laserSVG(layout, laserOptions()), refreshSaved,
   ready: start(),
 };

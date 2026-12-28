@@ -15,6 +15,13 @@ export const LIBRARY_RANGES = {
   airspeed: [70, 120], pitch: [-5, 8], bank: [-25, 25], altitude: [1500, 4500], turnRate: [-3, 3], slip: [-0.3, 0.3],
   heading: [0, 359], headingBug: 90, verticalSpeed: [-700, 800], rpm: [2000, 2600], fuelLeft: [8, 22], fuelRight: [9, 23],
   oilTemp: [150, 200], oilPressure: [55, 80], flaps: [0, 20], baro: 29.92,
+  // cockpit library 0.2.0 fields: engine, electrics, radios, autopilot and the glass panel's map
+  manifold: [18, 25], fuelFlow: [7, 10], egt: [1250, 1450], cht: [320, 380], volts: [27.6, 28.4], amps: [-1, 6],
+  suction: [4.8, 5.2], navCourse: 90, navBearing: [80, 100], navDistance: [6, 14], glideslope: [-0.5, 0.5],
+  adfBearing: [-40, 40], altitudeBug: 3000, vsBug: 500, airspeedTrend: [-4, 4], fdPitch: [-2, 4], fdBank: [-15, 15],
+  posX: [-3, 3], posY: [-3, 3], mapRange: 5,
+  master: 1, avionics1: 1, avionics2: 1, beacon: 1, navLights: 1, strobe: 1, fuelPump: 0, magnetos: 3,
+  apOn: 1, apHdg: 1, apAlt: 1,
 };
 
 // a stable number 0..1 from a field name, so each field gets its own phase and speed

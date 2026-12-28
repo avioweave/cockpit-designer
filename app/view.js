@@ -7,7 +7,7 @@
 import { bbox, unionBox, moveItem, setBox, hitTest, itemsInRect, center } from './model.js';
 import { snapMove, snapValue } from './snap.js';
 import { physicalGeometry } from './profiles.js';
-import { drawGauge } from './catalog.js';
+import { drawGauge, aspectOf, controlAt } from './catalog.js';
 
 const HANDLE = 9;           // handle size, CSS px
 const SNAP_PX = 7;          // how close (CSS px) counts as aiming at a snap line
@@ -30,6 +30,7 @@ export class PanelView {
     canvas.addEventListener('pointermove', (e) => this.move(e));
     canvas.addEventListener('pointerup', (e) => this.up(e));
     canvas.addEventListener('pointercancel', (e) => this.up(e, true));
+    canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
     canvas.addEventListener('drop', (e) => {
       e.preventDefault();
@@ -163,7 +164,7 @@ export class PanelView {
       { id: 'nw', x: x0, y: y0 }, { id: 'n', x: xm, y: y0 }, { id: 'ne', x: x1, y: y0 }, { id: 'e', x: x1, y: ym },
       { id: 'se', x: x1, y: y1 }, { id: 's', x: xm, y: y1 }, { id: 'sw', x: x0, y: y1 }, { id: 'w', x: x0, y: ym },
     ];
-    return it.kind === 'gauge' ? all.filter((h) => h.id.length === 2) : all;   // gauges stay square: corners only
+    return it.kind === 'gauge' ? all.filter((h) => h.id.length === 2) : all;   // gauges keep their shape: corners only
   }
 
   // ---------- gestures ----------
@@ -179,6 +180,9 @@ export class PanelView {
       this.drag = { kind: 'create', tool, x0: p[0], y0: p[1], preview: null };
       return;
     }
+    // Demo run: a click on a knob, button or switch works it instead of selecting (see controlUnder)
+    const ctl = this.controlUnder(x, y);
+    if (ctl) { this.app.operate(ctl.item, ctl.hit.control, { delta: ctl.hit.delta, big: e.shiftKey, kind: 'click' }); return; }
     const sel = L.items.filter((it) => this.app.selection.has(it.id));
     const px = x * this.scale, py = y * this.scale;
     const h = this.handles(sel).find((q) => Math.abs(q.x - px) <= HANDLE && Math.abs(q.y - py) <= HANDLE);
@@ -220,9 +224,42 @@ export class PanelView {
     return [snapValue(x, { grid }).value, snapValue(y, { grid }).value];
   }
 
+  // The knob, button or switch of a gauge under a panel point (mm), or null. Only while controls are live
+  // (Demo run); otherwise every click selects and drags. Undoes the item's turn, then asks the library which
+  // control is at that spot of the gauge's own box.
+  controlUnder(x, y) {
+    if (!this.app.controlsLive()) return null;
+    const L = this.app.layout();
+    for (let i = L.items.length - 1; i >= 0; i--) {
+      const it = L.items[i];
+      if (it.kind !== 'gauge' || x < it.x || y < it.y || x > it.x + it.w || y > it.y + it.h) continue;
+      const t = ((it.rot || 0) * Math.PI) / 180;
+      const dx = x - (it.x + it.w / 2), dy = y - (it.y + it.h / 2);
+      const odd = (it.rot || 0) % 180 !== 0;
+      const iw = odd ? it.h : it.w, ih = odd ? it.w : it.h;
+      const lx = dx * Math.cos(t) + dy * Math.sin(t), ly = -dx * Math.sin(t) + dy * Math.cos(t);
+      const hit = controlAt(it.type, iw, ih, lx + iw / 2, ly + ih / 2, it.options || {});
+      return hit ? { item: it, hit } : null;            // the topmost gauge under the point decides
+    }
+    return null;
+  }
+
+  wheel(e) {
+    const ctl = this.controlUnder(...this.toPanel(e));
+    if (!ctl) return;
+    e.preventDefault();
+    this.app.operate(ctl.item, ctl.hit.control, { delta: e.deltaY < 0 ? 1 : -1, big: e.shiftKey, kind: 'wheel' });
+  }
+
   move(e) {
     const d = this.drag;
-    if (!d) return;
+    if (!d) {
+      const ctl = this.app.tool() === 'select' ? this.controlUnder(...this.toPanel(e)) : null;
+      const label = ctl ? `${ctl.hit.control.label || ctl.hit.control.id}: click or scroll` : '';
+      if (this.canvas.title !== label) this.canvas.title = label;
+      this.canvas.style.cursor = ctl ? 'pointer' : this.app.tool() === 'select' ? 'default' : 'crosshair';
+      return;
+    }
     const [x, y] = this.toPanel(e);
     if (d.kind === 'move') {
       if (!d.moved && Math.hypot((x - d.x0) * this.scale, (y - d.y0) * this.scale) < 3) return;
@@ -269,10 +306,12 @@ export class PanelView {
     const min = 2;
     if (r - bx < min) { if (d.handle.includes('w')) bx = r - min; else r = bx + min; }
     if (b - by < min) { if (d.handle.includes('n')) by = b - min; else b = by + min; }
-    if (it.kind === 'gauge') {                    // keep it square, anchored at the opposite corner
-      const size = Math.max(r - bx, b - by);
-      if (d.handle.includes('w')) bx = r - size; else r = bx + size;
-      if (d.handle.includes('n')) by = b - size; else b = by + size;
+    if (it.kind === 'gauge') {                    // keep the gauge's shape, anchored at the opposite corner
+      let a = aspectOf(it.type, it.options);
+      if ((it.rot || 0) % 180) a = 1 / a;
+      const w = Math.max(r - bx, (b - by) * a), h = w / a;
+      if (d.handle.includes('w')) bx = r - w; else r = bx + w;
+      if (d.handle.includes('n')) by = b - h; else b = by + h;
     }
     setBox(it, { x: bx, y: by, w: r - bx, h: b - by });
   }

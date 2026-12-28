@@ -41,6 +41,17 @@ async function run(base, out) {
     check(`${w}x${h}: no page scrolling`, m.sw <= m.iw && m.sh <= m.ih, JSON.stringify(m));
     check(`${w}x${h}: palette scrolls inside`, m.pal === 'auto' && m.palScroll);
     check(`${w}x${h}: header is one row`, m.header < 50, `${m.header}px`);
+    // the right column scrolls inside and its end (the saved list, under the Restore backup row) can be reached
+    const last = await page.evaluate(() => {
+      const pane = document.querySelector('.props');
+      pane.scrollTop = pane.scrollHeight;
+      const btn = pane.querySelector('#saved-body .saved-list').getBoundingClientRect();   // the column's last element
+      const box = pane.getBoundingClientRect();
+      const r = { overflow: getComputedStyle(pane).overflowY, bottom: btn.bottom, paneBottom: box.bottom, vh: innerHeight, scrolled: pane.scrollTop };
+      pane.scrollTop = 0;
+      return r;
+    });
+    check(`${w}x${h}: right column scrolls to its end (saved list last)`, last.overflow === 'auto' && last.bottom <= last.paneBottom + 0.5 && last.paneBottom <= last.vh, JSON.stringify(last));
     await page.screenshot({ path: `${out}/designer-${w}x${h}.png` });
   }
   await page.setViewportSize({ width: 1440, height: 760 });
@@ -165,6 +176,51 @@ async function run(base, out) {
   const [pngDl] = await Promise.all([page.waitForEvent('download'), page.click('#png-btn')]);
   check('PNG picture downloads', /\.png$/.test(pngDl.suggestedFilename()) && readFileSync(await pngDl.path()).subarray(1, 4).toString() === 'PNG');
   await page.click('#export-dialog [data-close]');
+
+  // ---- 8b. knobs during Demo run; plain selection when it is off
+  await page.selectOption('#preset-select', 'classic-trainer');
+  await wait(300);
+  if ((await page.getAttribute('#demo-btn', 'aria-pressed')) !== 'true') await page.click('#demo-btn');
+  await page.evaluate(() => window.designer.selection.clear());
+  const knob = await page.evaluate(() => {
+    const it = window.designer.layout.items.find((i) => i.type === 'altimeter');
+    const c = window.designer.controlsOf('altimeter', it.options).find((k) => k.id === 'baro');
+    const s = Math.min(it.w, it.h) / 2 / 108;                  // mm per dial unit
+    return { id: it.id, x: it.x + it.w / 2 + (c.x + c.r * 0.5) * s, y: it.y + it.h / 2 + c.y * s, wheelX: it.x + it.w / 2 + c.x * s };
+  });
+  const baro0 = await page.evaluate(() => window.designer.state.baro);
+  const [kx, ky] = await screen(knob.x, knob.y);
+  await page.mouse.click(kx, ky);
+  await wait(150);
+  const baro1 = await page.evaluate(() => window.designer.state.baro);
+  check('Demo run: clicking the right half of the altimeter knob turns the pressure up', baro1 > baro0, `${baro0} -> ${baro1}`);
+  check('Demo run: working a knob does not select or move the gauge', (await page.evaluate(() => window.designer.selection.size)) === 0);
+  const [wx] = await screen(knob.wheelX, knob.y);
+  await page.mouse.move(wx, ky);
+  await page.mouse.wheel(0, 120);
+  await wait(150);
+  const baro2 = await page.evaluate(() => window.designer.state.baro);
+  check('Demo run: scrolling down over the knob turns it back down', baro2 < baro1, `${baro1} -> ${baro2}`);
+  const sw = await page.evaluate(() => {
+    const it = window.designer.layout.items.find((i) => i.type === 'switches');
+    const c = window.designer.controlsOf('switches', it.options).find((k) => k.id === 'landingLight');
+    const s = Math.min(it.w / 576, it.h / 110);                  // mm per frame unit (frame 576 x 110)
+    return { x: it.x + it.w / 2 + (c.x - 288) * s, y: it.y + it.h / 2 + (c.y - 55) * s };
+  });
+  const before = await page.evaluate(() => window.designer.state.landingLight);
+  const [sx2, sy2] = await screen(sw.x, sw.y);
+  await page.mouse.click(sx2, sy2);
+  await wait(150);
+  check('Demo run: clicking a switch in the switch row flips it', (await page.evaluate(() => window.designer.state.landingLight)) !== before);
+  await page.click('#demo-btn');                                   // Demo run off: edit clicks only
+  await wait(150);
+  const baro3 = await page.evaluate(() => window.designer.state.baro);
+  await page.mouse.click(kx, ky);
+  await wait(150);
+  check('Demo run off: the same click selects the gauge and leaves the knob alone',
+    (await page.evaluate((id) => window.designer.selection.has(id), knob.id)) && (await page.evaluate(() => window.designer.state.baro)) === baro3);
+  await page.click('#demo-btn');
+  await page.locator('.canvas-wrap').screenshot({ path: `${out}/controls-classic-trainer.png` });
 
   // ---- 9. every vehicle preset: tidy screenshot (checked by eye), no errors
   const ids = await page.$$eval('#preset-select option', (o) => o.map((x) => x.value).filter(Boolean));

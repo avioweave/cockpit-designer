@@ -21,8 +21,10 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 //   units: 'mm' | 'in'          faceOutlines: engrave a circle where each gauge face sits
 //   profiles: { byId }          (defaults to the standard profiles)
 //   title: text for <title>     hairline: cut stroke width in the chosen unit
+//   isRound(item): is this gauge round (a circle outline) or rectangular (a box outline)? The page passes the
+//                  library's answer (frameOf); the default calls square boxes round.
 // Returns { svg, warnings: [{ id, type, reason }], counts: { cut, engrave } }.
-export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles, title, hairline } = {}) {
+export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles, title, hairline, isRound = (it) => Math.abs(it.w - it.h) < 1e-6 } = {}) {
   const byId = (profiles || buildProfiles()).byId;
   const k = units === 'in' ? 1 / 25.4 : 1;
   const digits = units === 'in' ? 4 : 3;
@@ -50,9 +52,11 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
         if (faceOutlines) rect(engrave, `${it.id}-bezel`, it.x, it.y, it.w, it.h, 0, ` stroke-width="${n(0.25)}"`);
       } else {
         warnings.push({ id: it.id, type: it.type, reason: it.profile ? `unknown profile "${it.profile}"` : 'no physical profile' });
-        if (faceOutlines) {
+        if (faceOutlines && isRound(it)) {
           const r = (Math.min(it.w, it.h) / 2) * (100 / 108);      // the cockpit dial face: rim 100 of 108 units
           circle(engrave, `${it.id}-face`, it.x + it.w / 2, it.y + it.h / 2, r, ` stroke-width="${n(0.25)}"`);
+        } else if (faceOutlines) {
+          rect(engrave, `${it.id}-face`, it.x, it.y, it.w, it.h, 0, ` stroke-width="${n(0.25)}"`);
         }
       }
     } else if (it.kind === 'text') {

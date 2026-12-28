@@ -31,6 +31,8 @@ export const COLORS = {
 // small print that would be too tiny to read on a small gauge.
 let unitPx = 1;
 export const MIN_FINE_PX = 6;
+export const setUnitPx = (v) => { unitPx = v; };
+export const getUnitPx = () => unitPx;
 
 export const color = (name) => COLORS[name] || name;
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -62,6 +64,46 @@ export function startDial(ctx, w, h) {
   ctx.fillStyle = COLORS.face;
   circle(ctx, RIM); ctx.fill();
 }
+
+// Prepare the canvas for a RECTANGULAR gauge: a frame of fw x fh drawing units is scaled to fit the box (0, 0, w, h)
+// and centered, (0, 0) = the frame's top-left corner. Fills the frame with `background` (pass null to skip).
+// Gauges using it declare `frame: { width: fw, height: fh }` so knob clicks map to the same units.
+export function startPanel(ctx, w, h, fw, fh, background = COLORS.face) {
+  const s = Math.min(w / fw, h / fh);
+  unitPx = s;
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(s, s);
+  ctx.translate(-fw / 2, -fh / 2);
+  if (background) {
+    ctx.fillStyle = COLORS.bezel; roundRect(ctx, 0, 0, fw, fh, 8); ctx.fill();
+    ctx.fillStyle = background; roundRect(ctx, 3, 3, fw - 6, fh - 6, 6); ctx.fill();
+  }
+}
+
+export function roundRect(ctx, x, y, w, h, r = 4) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Text with a chosen alignment ('left' | 'center' | 'right'), vertically centered at y.
+export function textAt(ctx, s, x, y, size = 12, fill = COLORS.text, align = 'left', weight = 600) {
+  ctx.fillStyle = fill;
+  ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(s), x, y);
+}
+
+// Heading-style angle wrap into 0..360.
+export const wrap360 = (deg) => ((num(deg) % 360) + 360) % 360;
+// Shortest signed difference a - b in degrees, -180..180.
+export const angleDiff = (a, b) => ((num(a) - num(b) + 540) % 360) - 180;
 
 export function circle(ctx, r, x = 0, y = 0) {
   ctx.beginPath();

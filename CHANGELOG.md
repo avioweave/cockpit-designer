@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0
+
+- AvioWeave Cockpit library 0.2.0 vendored (29 gauges, up from 11): PFD, MFD, HSI, VOR, ADF, compass, autopilot,
+  engine strip, manifold pressure, fuel flow, EGT/CHT, ammeter, suction, annunciator, switch row, magnetos, trim,
+  landing gear. New palette groups: Navigation, Glass displays, Electrical and systems, Switches and controls.
+- Rectangular gauges keep their frame's shape when added, resized or swapped; laser face outlines are boxes for them.
+- Knobs, buttons and switches work during Demo run (click a half or scroll; Shift = big step); edit clicks still
+  select and drag, and with Demo run off nothing operates. The key springs back from START to BOTH.
+- Classic trainer and glass trainer presets are now the library's presets laid out cell for cell at real size
+  (PFD and MFD cut as rectangular screens; 2 1/4 in standby instruments).
+- Gauge type aliases for layouts from older versions (`TYPE_ALIASES`); none needed yet: no library gauge replaces
+  one of ours.
+- Right column: the backup buttons sit above the saved list, the panes show a scrollbar and an edge glow when there
+  is more to scroll to, and the work area is pinned to the window height.
+- Demo numbers for the new library fields (engine, electrics, radios, autopilot, map).
+
 ## 0.1.0
 
 First release.
