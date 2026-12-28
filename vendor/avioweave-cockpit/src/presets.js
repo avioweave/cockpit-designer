@@ -100,13 +100,13 @@ export const PRESETS = {
   },
 
   // The same airplane modernized with a glass cockpit: the flight display (PFD) with the six pack in one picture,
-  // the moving map (MFD) with the engine strip down its left side, the autopilot, and small standby instruments
-  // plus the compass in case the screens go dark.
+  // the moving map (MFD) with the engine strip down its left side, the autopilot, small standby instruments plus
+  // the compass in case the screens go dark, and along the bottom the switch row, the trim knobs and the key.
   'glass-trainer': {
     name: 'Glass trainer (PFD + MFD)',
-    size: { aspect: '2:1', maxWidth: 1200 },
+    size: { aspect: '8:5', maxWidth: 1200 },
     columns: 6,
-    rows: 4,
+    rows: 5,
     gap: 8,
     padding: 8,
     gauges: [
@@ -117,6 +117,9 @@ export const PRESETS = {
       { type: 'attitude', cell: [3, 4] },
       { type: 'altimeter', cell: [4, 4] },
       { type: 'autopilot', cell: [5, 4], span: [2, 1] },
+      { type: 'switches', cell: [1, 5], span: [4, 1] },
+      { type: 'trim', cell: [5, 5] },
+      { type: 'magnetos', cell: [6, 5] },
     ],
   },
 };

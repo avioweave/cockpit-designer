@@ -25,7 +25,7 @@ test('vendored cockpit library: complete copy with its version and commit', () =
   // 0.1.0 kept VERSION in index.js; 0.2.0 moved it to core.js (index.js re-exports it)
   const where = existsSync(join(root, 'vendor/avioweave-cockpit/src/core.js')) ? 'core.js' : 'index.js';
   assert.match(read(`vendor/avioweave-cockpit/src/${where}`), new RegExp(`VERSION = '${pkg.version.replace(/\./g, '\\.')}'`));
-  assert.equal(pkg.version, '0.2.0', 'the designer is built against cockpit 0.2.0');
+  assert.equal(pkg.version, '0.2.1', 'the designer is built against cockpit 0.2.1');
   for (const f of ['src/draw/dial.js', 'src/gauges/index.js', 'LICENSE']) assert.ok(existsSync(join(root, 'vendor/avioweave-cockpit', f)), f);
 });
 

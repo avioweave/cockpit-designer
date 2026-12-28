@@ -3,12 +3,14 @@
 // Reads state.gearNose, state.gearLeft, state.gearRight (1 = down and locked, 0 = up, in between = moving),
 // state.gearHandle (1 = handle down) and state.master (the lights need power).
 // Control: the gear handle (a wheel-shaped knob, as on real ones) toggles state.gearHandle; your simulator moves
-// the gear itself.
+// the gear itself. Unlit lamps are drawn as dark lenses (0.2.1: they used to be a dim green that read as "green").
+// Exported for tests: where each lamp sits, in frame units.
 
 import { startPanel, roundRect, circle, text, fine, num, COLORS } from '../draw/dial.js';
 import { drawControls } from '../draw/controls.js';
 
 const FW = 200, FH = 200;
+export const LAMPS = { nose: [62, 52], left: [30, 120], right: [94, 120], transit: [39.5, 163] };   // transit: a corner of the lamp, clear of its label
 const controls = [
   { id: 'handle', label: 'Gear handle (up / down)', short: '', kind: 'button', x: 160, y: 100, w: 44, h: 150,
     field: 'gearHandle', toggle: true, hidden: true },
@@ -33,13 +35,13 @@ export default {
     for (const [label, v, x, y] of legs) {
       const down = num(v, 1) >= 0.99;
       ctx.fillStyle = '#000'; circle(ctx, 17, x, y); ctx.fill();
-      ctx.fillStyle = power && down ? '#3fdc6a' : '#0e2a16'; circle(ctx, 13, x, y); ctx.fill();
+      ctx.fillStyle = power && down ? '#3fdc6a' : '#1b1d1f'; circle(ctx, 13, x, y); ctx.fill();   // unlit = dark lens, not dim green
       fine(ctx, label, x, y + 26, 8, COLORS.dim);
     }
     // in-transit light
     ctx.fillStyle = '#000'; roundRect(ctx, 34, 158, 56, 22, 3); ctx.fill();
-    ctx.fillStyle = power && moving ? '#ff3b30' : '#3a0d0b'; roundRect(ctx, 37, 161, 50, 16, 2); ctx.fill();
-    text(ctx, 'IN TRANSIT', 62, 169, 7, power && moving ? '#111' : '#6b4b47', 800);
+    ctx.fillStyle = power && moving ? '#ff3b30' : '#1f1b1b'; roundRect(ctx, 37, 161, 50, 16, 2); ctx.fill();
+    text(ctx, 'IN TRANSIT', 62, 169, 7, power && moving ? '#111' : '#5b5050', 800);
     fine(ctx, 'GEAR', 62, 16, 10);
     // the handle: slot, lever and wheel
     const handleDown = num(state.gearHandle, 1) >= 0.5;

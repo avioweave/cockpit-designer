@@ -41,6 +41,7 @@ async function run(base, out) {
     check(`${w}x${h}: no page scrolling`, m.sw <= m.iw && m.sh <= m.ih, JSON.stringify(m));
     check(`${w}x${h}: palette scrolls inside`, m.pal === 'auto' && m.palScroll);
     check(`${w}x${h}: header is one row`, m.header < 50, `${m.header}px`);
+    check(`${w}x${h}: Your hardware is the first palette group`, await page.evaluate(() => document.querySelector('#gauge-list h2')?.textContent === 'Your hardware' && document.querySelectorAll('.device-item').length === 7));
     // the right column scrolls inside and its end (the saved list, under the Restore backup row) can be reached
     const last = await page.evaluate(() => {
       const pane = document.querySelector('.props');
@@ -223,7 +224,7 @@ async function run(base, out) {
   await page.locator('.canvas-wrap').screenshot({ path: `${out}/controls-classic-trainer.png` });
 
   // ---- 9. every vehicle preset: tidy screenshot (checked by eye), no errors
-  const ids = await page.$$eval('#preset-select option', (o) => o.map((x) => x.value).filter(Boolean));
+  const ids = await page.$$eval('#preset-select option', (o) => o.map((x) => x.value).filter((v) => v && !v.startsWith('sample:')));
   for (const id of ids) {
     await page.selectOption('#preset-select', id);
     await wait(350);
@@ -236,6 +237,123 @@ async function run(base, out) {
   await page.selectOption('#preset-select', 'classic-trainer');
   await wait(300);
   await page.screenshot({ path: `${out}/designer-classic-trainer.png` });
+
+  // ---- 11. Your hardware: devices from the palette, mounts, slide-ins on the lower edge, web warnings
+  await page.click('#new-btn');
+  await wait();
+  await page.evaluate(() => { const d = window.designer; const L = d.layout; L.panel.width = 1000; L.panel.height = 300; L.units = 'mm'; d.layout = L; });
+  await wait();
+  const hb = await page.locator('#panel').boundingBox();
+  const [rx, ry] = await page.evaluate(() => window.designer.view.toScreen(200, 80));
+  await page.dragAndDrop('[data-device="radio-panel"]', '#panel', { targetPosition: { x: rx - hb.x, y: ry - hb.y } });
+  await wait();
+  lay = await L();
+  const radio = lay.items.find((i) => i.kind === 'device');
+  check('drag a device from Your hardware adds it at its real size', radio?.device === 'radio-panel' && near(radio.w, 283) && near(radio.h, 85.1), JSON.stringify(radio));
+  check('the dropped device snapped to the grid', radio && near(radio.x / 6.35, Math.round(radio.x / 6.35)), `${radio?.x}`);
+  await page.click('[data-device="instrument-display"]');
+  await wait();
+  check('an estimated device shows MEASURE BEFORE CUTTING in Selection', /MEASURE BEFORE CUTTING/.test(await page.textContent('#sel-body')));
+  await page.selectOption('#sel-body select[aria-label="How it is fitted"]', 'behind');
+  await wait();
+  check('fitted behind the panel: all from the maker\'s template', /published data/.test(await page.textContent('#sel-body')) && (await L()).items.at(-1).mount === 'behind');
+  await page.click('[data-device="yoke"]');
+  await wait();
+  lay = await L();
+  const yoke = lay.items.at(-1);
+  check('a slide-in device sits on the panel\'s lower edge', yoke.device === 'yoke' && near(yoke.y + yoke.h, 300), `${yoke.y} + ${yoke.h}`);
+  await page.keyboard.press('ArrowUp');
+  await wait();
+  check('nudging a slide-in up keeps it on the lower edge', near((await L()).items.at(-1).y + yoke.h, 300));
+  await page.evaluate(() => { const d = window.designer, L = d.layout, r = L.items.find((i) => i.device === 'radio-panel'), f = L.items.find((i) => i.device === 'instrument-display'); f.x = r.x + r.w + 1; f.y = r.y; d.layout = L; });
+  await wait();
+  const webWarn = await page.evaluate(() => window.designer.overlay.warnings.map((w) => w.kind));
+  await page.evaluate(() => { document.getElementById('laser-section').open = true; });
+  check('two faceplates too close: a red web warning', webWarn.includes('cut-cut') && /material between holes/.test(await page.textContent('#laser-body')), webWarn.join());
+
+  // ---- 12. full-width panel: tiles, seams, joints, exports
+  await page.selectOption('#preset-select', 'sample:home-cockpit');
+  await wait(400);
+  let proj = await page.evaluate(() => { const p = window.designer.project(); return { cells: p.cells.length, parts: p.parts.length, warn: p.warnings.map((w) => w.kind), seams: window.designer.layout.tiling.seamsX }; });
+  check('home cockpit sample: 40 in panel split into 6 tiles that fit the bed', proj.cells === 6 && !proj.warn.includes('fit') && !proj.warn.includes('cut-seam'), JSON.stringify(proj));
+  await page.evaluate(() => { document.getElementById('laser-section').open = true; document.getElementById('wall-section').open = true; document.getElementById('sel-section').open = false; document.getElementById('panel-section').open = false; });
+  await wait(300);
+  for (const [w, h] of [[1440, 760], [1280, 700]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await wait(300);
+    await page.screenshot({ path: `${out}/home-cockpit-${w}x${h}.png` });
+  }
+  // drag the first seam by its top grip into the radio panel: a red warning; Ctrl+Z puts it back
+  const sx0 = proj.seams[0];
+  const [gx, gy] = await page.evaluate((x) => { const v = window.designer.view; const [a, b] = v.toScreen(x, 0); return [a, b - 14]; }, sx0);
+  await page.mouse.move(gx, gy); await page.mouse.down();
+  const [tx2] = await page.evaluate(() => window.designer.view.toScreen(200, 0));
+  await page.mouse.move((gx + tx2) / 2, gy, { steps: 4 }); await page.mouse.move(tx2, gy, { steps: 4 }); await page.mouse.up();
+  await wait();
+  const moved = await page.evaluate(() => ({ s: window.designer.layout.tiling.seamsX[0], w: window.designer.overlay.warnings.map((x) => x.kind) }));
+  check('drag a seam by its grip; a seam through a device warns', Math.abs(moved.s - 200) < 3 && moved.w.includes('cut-seam'), JSON.stringify(moved));
+  await page.keyboard.press('Control+z');
+  await wait();
+  check('Ctrl+Z puts the seam back', near(await page.evaluate(() => window.designer.layout.tiling.seamsX[0]), sx0));
+  await page.click('text=No seams');
+  await wait();
+  await page.click('text=Split to fit bed');
+  await wait();
+  check('Split to fit bed finds clear seams again', (await page.evaluate(() => window.designer.project().cells.length)) === 6 && !(await page.evaluate(() => window.designer.overlay.warnings.some((w) => w.kind === 'cut-seam'))));
+  await page.locator('#wall-body .wall-top').screenshot({ path: `${out}/glareshield-top.png` });
+  check('glareshield top view drawn with curves and the LED channel', await page.evaluate(() => { const svg = document.querySelector('#wall-body .wall-top svg'); return !!svg && svg.querySelectorAll('polyline[stroke="#ff9f43"]').length === 2 && !!svg.querySelector('rect[fill="#ffd166"]'); }));
+  await page.click('#wall-body button:has-text("Stacked ribs")');
+  await wait();
+  check('stacked ribs: rib parts in the project', await page.evaluate(() => window.designer.project().parts.some((p) => p.kind === 'wall-rib')));
+  await page.keyboard.press('Control+z');
+  await wait();
+  // exports
+  await page.click('#export-btn');
+  await wait(300);
+  const partsText = await page.textContent('#parts-export');
+  check('export: tiles and parts summary, MEASURE BEFORE CUTTING listed', /6 tiles, 23 parts/.test(partsText) && /MEASURE BEFORE CUTTING/.test(partsText), partsText.slice(0, 120));
+  const [nDl] = await Promise.all([page.waitForEvent('download'), page.click('#nested-btn')]);
+  const nested = readFileSync(await nDl.path(), 'utf8');
+  check('nested sheets SVG: every part on bed-sized sheets', /Sheet 1 of \d/.test(nested) && ['A1', 'C2', 'W0.1', 'W1.1', 'W4.S2'].every((id) => nested.includes(`id="${id}-outline"`)) && /<g id="CUT" fill="none" stroke="#ff0000"/.test(nested));
+  const [gDl] = await Promise.all([page.waitForEvent('download'), page.click('#guide-btn')]);
+  const guide = readFileSync(await gDl.path(), 'utf8');
+  check('assembly guide SVG: parts list, fasteners, steps', /assembly guide/.test(guide) && />A1</.test(guide) && /M4 pan head screw/.test(guide) && /Steps/.test(guide));
+  const [lDl] = await Promise.all([page.waitForEvent('download'), page.click('#laser-btn')]);
+  const one = readFileSync(await lDl.path(), 'utf8');
+  check('single laser SVG: slots notch the outline; estimates named in the file', /<path id="panel-outline"/.test(one) && /MEASURE BEFORE CUTTING, these sizes are estimates/.test(one));
+  await page.keyboard.press('Escape');
+  const gp = await context.newPage();
+  await gp.setViewportSize({ width: 1056, height: 1300 });
+  await gp.setContent(`<body style="margin:0;background:#fff">${guide.replace(/^<\?xml[^>]*>/, '').replace(/width="[\d.]+mm" height="[\d.]+mm"/, 'width="1056"')}</body>`);
+  await gp.screenshot({ path: `${out}/assembly-guide.png`, fullPage: true });
+  await gp.close();
+  // 3D view (three.js loads on demand)
+  const before3d = await page.evaluate(() => [...performance.getEntriesByType('resource')].some((r) => r.name.includes('three.module')));
+  check('three.js is not loaded until the 3D view opens', !before3d);
+  await page.click('#view3d-btn');
+  await page.waitForFunction(() => /Drag to turn|Could not/.test(document.getElementById('view3d-msg').textContent), null, { timeout: 30000 });
+  await wait(1500);
+  const msg3d = await page.textContent('#view3d-msg');
+  await page.locator('#view3d-dialog').screenshot({ path: `${out}/glareshield-3d.png` });
+  const lit = await page.evaluate(() => { const c = document.getElementById('view3d'); const g = document.createElement('canvas'); g.width = 120; g.height = 60; const x = g.getContext('2d'); x.drawImage(c, 0, 0, 120, 60); const d = x.getImageData(0, 0, 120, 60).data; const set = new Set(); for (let i = 0; i < d.length; i += 4) set.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4)); return set.size; });
+  check('3D view draws the panel and glareshield', /Drag to turn/.test(msg3d) && lit > 30, `${msg3d} / ${lit} colors`);
+  await page.keyboard.press('Escape');
+  // Measure it: a measured device of yours
+  await page.click('#measure-btn');
+  await page.fill('#measure-dialog [name=name]', 'Test box');
+  await page.fill('#measure-dialog [name=width]', '120');
+  await page.fill('#measure-dialog [name=height]', '60');
+  await page.fill('#measure-dialog [name=holeDiameter]', '4');
+  await page.fill('#measure-dialog [name=holes]', '5, 5\n115, 5\n115, 55\n5, 55');
+  await page.fill('#measure-dialog [name=openings]', 'rect 15 10 90 40 body');
+  await page.fill('#measure-dialog [name=who]', 'Browser test');
+  await page.click('#measure-dialog button[type=submit]');
+  await wait();
+  check('Measure it saves your device into Your hardware, marked measured', await page.locator('[data-device="test-box"] small.measured').count() === 1);
+  const [mDl] = await Promise.all([page.waitForEvent('download'), page.click('#measure-download')]);
+  const mine = JSON.parse(readFileSync(await mDl.path(), 'utf8'));
+  check('Download my-panels.json carries your device', mine.devices?.some((q) => q.id === 'test-box' && q.sources.measured.kind === 'measured'));
+  await page.keyboard.press('Escape');
 
   // ---- 10. gauge sheet
   const sheet = await context.newPage();

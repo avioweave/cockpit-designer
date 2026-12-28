@@ -11,6 +11,9 @@
 
 import { physicalGeometry, buildProfiles } from './profiles.js';
 import { trim } from './units.js';
+import { deviceGeometry } from './hardware.js';
+import { tileCells, tileOutline } from './tiling.js';
+import { polyD } from './geom.js';
 
 export const CUT_COLOR = '#ff0000';
 export const ENGRAVE_COLOR = '#000000';
@@ -23,8 +26,10 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 //   title: text for <title>     hairline: cut stroke width in the chosen unit
 //   isRound(item): is this gauge round (a circle outline) or rectangular (a box outline)? The page passes the
 //                  library's answer (frameOf); the default calls square boxes round.
-// Returns { svg, warnings: [{ id, type, reason }], counts: { cut, engrave } }.
-export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles, title, hairline, isRound = (it) => Math.abs(it.w - it.h) < 1e-6 } = {}) {
+//   devices: { byId }           "Your hardware" profiles (hardware.js); devices without one are listed in warnings
+// Returns { svg, warnings: [{ id, type, reason }], unverified: [{ id, name, what }], counts: { cut, engrave } }.
+// A slide-in device's slot is a notch in the panel outline (open at the lower edge), not a separate shape.
+export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles, devices, title, hairline, isRound = (it) => Math.abs(it.w - it.h) < 1e-6 } = {}) {
   const byId = (profiles || buildProfiles()).byId;
   const k = units === 'in' ? 1 / 25.4 : 1;
   const digits = units === 'in' ? 4 : 3;
@@ -32,7 +37,7 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
   const hair = hairline ?? (units === 'in' ? 0.001 : 0.025);
   const W = layout.panel.width, H = layout.panel.height;
 
-  const cut = [], engrave = [], warnings = [];
+  const cut = [], engrave = [], warnings = [], unverified = [], slots = [];
   const circle = (list, id, cx, cy, r, extra = '') => list.push(`<circle id="${esc(id)}" cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}"${extra}/>`);
   const rect = (list, id, x, y, w, h, r = 0, extra = '') =>
     list.push(`<rect id="${esc(id)}" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"${r > 0 ? ` rx="${n(r)}"` : ''}${extra}/>`);
@@ -59,6 +64,21 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
           rect(engrave, `${it.id}-face`, it.x, it.y, it.w, it.h, 0, ` stroke-width="${n(0.25)}"`);
         }
       }
+    } else if (it.kind === 'device') {
+      const p = devices?.byId?.[it.device];
+      if (!p) { warnings.push({ id: it.id, type: it.device, reason: `unknown device "${it.device}"` }); continue; }
+      const g = deviceGeometry(it, p);
+      if (g.status === 'estimate') unverified.push({ id: it.id, name: p.name, what: g.unverified });
+      let i = 0;
+      for (const c of g.cuts) {
+        const sh = c.shape;
+        if (c.slot) { slots.push({ x: sh.x, w: sh.w, depth: layout.panel.height - sh.y }); continue; }
+        i += 1;
+        if (sh.type === 'circle') circle(cut, `${it.id}-cut-${i}`, sh.cx, sh.cy, sh.r);
+        else rect(cut, `${it.id}-cut-${i}`, sh.x, sh.y, sh.w, sh.h, sh.r || 0);
+      }
+      g.holes.forEach((h, j) => circle(cut, `${it.id}-hole-${j + 1}`, h.cx, h.cy, h.r));
+      if (faceOutlines && p.kind !== 'slide-in') rect(engrave, `${it.id}-outline`, it.x, it.y, it.w, it.h, p.outline.r || 0, ` stroke-width="${n(0.25)}"`);
     } else if (it.kind === 'text') {
       if (!it.text.trim()) continue;
       const ax = it.align === 'left' ? it.x : it.align === 'right' ? it.x + it.w : it.x + it.w / 2;
@@ -73,7 +93,8 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
     }
   }
   // the outline last, so the panel drops free only after every inside cut is done
-  rect(cut, 'panel-outline', 0, 0, W, H, layout.panel.radius || 0);
+  if (slots.length) cut.push(`<path id="panel-outline" d="${polyD(tileOutline(layout, tileCells(layout, [], [])[0], [], slots), n)}"/>`);
+  else rect(cut, 'panel-outline', 0, 0, W, H, layout.panel.radius || 0);
 
   const name = title || layout.name || 'Panel';
   const indent = (list) => list.map((s) => `    ${s}`).join('\n');
@@ -81,7 +102,7 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${n(W)}${units}" height="${n(H)}${units}" viewBox="0 0 ${n(W)} ${n(H)}">`,
     `  <title>${esc(name)}</title>`,
-    `  <desc>AvioWeave Cockpit Designer laser file. Units: ${units === 'in' ? 'inches' : 'millimeters'} (1 user unit = 1 ${units}). Red hairlines = CUT. Black = ENGRAVE. Verify instrument cutouts and screw holes against your parts before cutting.</desc>`,
+    `  <desc>AvioWeave Cockpit Designer laser file. Units: ${units === 'in' ? 'inches' : 'millimeters'} (1 user unit = 1 ${units}). Red hairlines = CUT. Black = ENGRAVE. Verify instrument cutouts and screw holes against your parts before cutting.${unverified.length ? ` MEASURE BEFORE CUTTING, these sizes are estimates: ${unverified.map((u) => `${u.id} ${u.name} (${[...new Set(u.what)].join(', ')})`).join('; ')}.` : ''}</desc>`,
     `  <g id="ENGRAVE" fill="none" stroke="${ENGRAVE_COLOR}" stroke-width="${n(0.25)}">`,
     ...(engrave.length ? [indent(engrave)] : []),
     '  </g>',
@@ -91,5 +112,5 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
     '</svg>',
     '',
   ].join('\n');
-  return { svg, warnings, counts: { cut: cut.length, engrave: engrave.length } };
+  return { svg, warnings, unverified, counts: { cut: cut.length, engrave: engrave.length } };
 }

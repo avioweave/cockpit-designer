@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>AvioWeave Cockpit Designer</title>
-<meta name="description" content="Design cockpit and vehicle dashboards by drag and drop, then export an SVG to laser cut and engrave a real panel.">
+<meta name="description" content="Design cockpit and vehicle dashboards by drag and drop, lay out your real hardware, then export SVGs to laser cut, tile and assemble a real panel.">
 <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
@@ -23,7 +23,8 @@
   <div class="group">
     <button id="save-btn" type="button" class="primary" title="Save this panel in this browser (Ctrl+S)">Save</button>
     <span id="save-state" class="chip" title="Whether this panel's latest changes are saved in this browser">Not saved</span>
-    <button id="export-btn" type="button" title="Laser SVG, pictures, JSON">Export...</button>
+    <button id="export-btn" type="button" title="Laser SVG, tiles and parts, assembly guide, pictures, JSON">Export...</button>
+    <button id="view3d-btn" type="button" title="Look at the panel, its hardware and the glareshield in 3D">3D</button>
   </div>
   <div class="group demo">
     <button id="demo-btn" type="button" aria-pressed="true" title="Make the gauges move with pretend numbers. While it is on, click or scroll a knob, button or switch on a gauge to work it.">Demo run</button>
@@ -33,16 +34,16 @@
 </header>
 
 <main class="work">
-  <aside class="pane palette" aria-label="Gauges and tools">
+  <aside class="pane palette" aria-label="Hardware, gauges and tools">
     <div class="tools" role="group" aria-label="Tools">
       <button type="button" data-tool="select" aria-pressed="true" title="Select and move (V)">Select</button>
       <button type="button" data-tool="text" aria-pressed="false" title="Click the panel to add engraving text (T)">Text</button>
       <button type="button" data-tool="line" aria-pressed="false" title="Drag on the panel to draw an engraved line (L)">Line</button>
       <button type="button" data-tool="rect" aria-pressed="false" title="Drag on the panel to draw a rectangle (B)">Rect</button>
     </div>
-    <label class="sr" for="search">Find a gauge</label>
-    <input id="search" type="search" placeholder="Find a gauge" autocomplete="off">
-    <p class="hint">Drag a gauge onto the panel, or click it to add it in a free spot.</p>
+    <label class="sr" for="search">Find hardware or a gauge</label>
+    <input id="search" type="search" placeholder="Find hardware or a gauge" autocomplete="off">
+    <p class="hint">Drag onto the panel, or click to add in a free spot.</p>
     <div id="gauge-list" class="gauge-list"></div>
   </aside>
 
@@ -54,6 +55,8 @@
   <aside class="pane props" aria-label="Properties">
     <details open id="sel-section"><summary>Selection</summary><div id="sel-body"></div></details>
     <details open id="panel-section"><summary>Panel</summary><div id="panel-body"></div></details>
+    <details id="laser-section"><summary>Laser and tiles</summary><div id="laser-body"></div></details>
+    <details id="wall-section"><summary>Glareshield</summary><div id="wall-body"></div></details>
     <details open id="saved-section"><summary>Saved panels</summary><div id="saved-body"></div></details>
   </aside>
 </main>
@@ -75,6 +78,11 @@
       <div class="row"><button id="laser-btn" type="button" class="primary">Download laser SVG</button></div>
     </section>
     <section>
+      <h3>Tiles, parts and assembly guide</h3>
+      <p class="small">For a panel bigger than the laser bed, or with a glareshield: one SVG per part sized to the bed, every part nested on sheets, and a printable guide with tile numbers, joints, screws, a parts list and fasteners. Blue = <b>LABEL</b> (part numbers: engrave lightly, or ignore). Green = sheet guides (never cut).</p>
+      <div id="parts-export"></div>
+    </section>
+    <section>
       <h3>Pictures</h3>
       <div class="row">
         <button id="png-btn" type="button">Download PNG</button>
@@ -94,6 +102,43 @@
       <p id="export-msg" class="small" role="status"></p>
     </section>
   </div>
+</dialog>
+
+<dialog id="measure-dialog" class="dialog wide" aria-labelledby="measure-title">
+  <div class="dialog-head"><h2 id="measure-title">Measure it: your own device</h2><button type="button" class="close" data-close aria-label="Close">&times;</button></div>
+  <div class="dialog-body measure">
+    <form method="dialog" autocomplete="off">
+      <p class="small">Measure the real device with calipers, in <b>millimeters</b>. Positions are from the <b>top-left corner of the front face</b>, x to the right and y down. Everything you enter is marked "measured by owner".</p>
+      <label class="field"><span>Name</span><input name="name" type="text" required placeholder="My switch box"></label>
+      <label class="field"><span>Kind</span><select name="kind"><option value="faceplate">Faceplate (screws to the panel)</option><option value="slide-in">Slides in from the lower edge</option></select></label>
+      <label class="field"><span>Width, height</span><span class="pair"><input name="width" type="number" step="0.1" min="0" placeholder="overall width"><input name="height" type="number" step="0.1" min="0" placeholder="overall height"></span></label>
+      <div class="only-face">
+        <label class="field"><span>Corner radius</span><input name="radius" type="number" step="0.1" min="0" value="0"></label>
+        <label class="field"><span>Screw hole &Oslash;</span><span class="pair"><input name="holeDiameter" type="number" step="0.1" min="0" placeholder="hole diameter"><input name="screw" type="text" placeholder="screw, e.g. M4 pan head"></span></label>
+        <label class="field top"><span>Screw holes</span><textarea name="holes" rows="4" placeholder="one per line: x, y&#10;4.5, 4.5&#10;89.5, 4.5"></textarea></label>
+        <label class="field"><span>Fitted</span><select name="mount"><option value="front">Faceplate in front: the body goes through the openings</option><option value="behind">Faceplate behind: windows and knob holes</option></select></label>
+        <label class="field top"><span>Openings</span><textarea name="openings" rows="4" placeholder="one per line:&#10;rect x y width height label&#10;circle cx cy diameter label"></textarea></label>
+      </div>
+      <div class="only-slide" hidden>
+        <label class="field"><span>Slot width, depth</span><span class="pair"><input name="slotWidth" type="number" step="0.1" min="0" placeholder="slot width"><input name="slotDepth" type="number" step="0.1" min="0" placeholder="how far up"></span></label>
+      </div>
+      <label class="field"><span>Depth behind</span><input name="keepDepth" type="number" step="1" min="0" placeholder="room the body and cable need behind the panel"></label>
+      <label class="field"><span>Measured by</span><span class="pair"><input name="who" type="text" placeholder="your name"><input name="when" type="text" placeholder="date"></span></label>
+      <p id="measure-problems" class="note" role="status"></p>
+      <div class="row">
+        <button type="submit" class="primary">Save to this browser</button>
+        <button id="measure-download" type="button">Download my-panels.json</button>
+        <label class="file-btn">Import...<input id="measure-import" type="file" accept=".json,application/json"></label>
+      </div>
+      <p id="measure-msg" class="small" role="status"></p>
+    </form>
+    <canvas id="measure-preview" width="300" height="260" aria-label="Preview of the device and its cut lines"></canvas>
+  </div>
+</dialog>
+
+<dialog id="view3d-dialog" class="dialog view3d" aria-labelledby="view3d-title">
+  <div class="dialog-head"><h2 id="view3d-title">3D view</h2><span id="view3d-msg" class="small" role="status"></span><button type="button" class="close" data-close aria-label="Close">&times;</button></div>
+  <div class="view3d-body"><canvas id="view3d" aria-label="3D view of the panel"></canvas></div>
 </dialog>
 
 <script type="module" src="app/main.js"></script>

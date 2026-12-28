@@ -6,18 +6,23 @@ AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight
 collection of open-source libraries that connects physical flight simulator hardware to web browsers, enabling
 cross-platform cockpit integration without manufacturer-specific desktop software.
 
-This member is a **drag-and-drop dashboard designer**. Pick gauges from a list, drop them on a panel, and they snap
-into place. The gauges move while you work, so you see the finished dashboard. Start from one of 15 ready-made
-vehicle dashboards (airplanes, a helicopter, a balloon, a steamboat, a truck towing an RV, a steam locomotive, a
-holiday sleigh and more), or start empty. When the layout is right, download an **SVG for a laser cutter**. It has
-red cut lines for the instrument holes, screw holes and panel outline, and black engraving for your labels and lines.
+This member is a **drag-and-drop dashboard designer**. Pick gauges, or the real flight hardware you own, from a
+list, drop them on a panel, and they snap into place. The gauges move while you work, so you see the finished
+dashboard. Start from one of 15 ready-made vehicle dashboards (airplanes, a helicopter, a balloon, a steamboat, a
+truck towing an RV, a steam locomotive, a holiday sleigh and more), from a full-width home cockpit built around your
+hardware, or start empty. When the layout is right, download **SVGs for a laser cutter**: red cut lines for the
+holes, screw holes and outline, black engraving for your labels. A panel bigger than the laser's bed is split into
+tiles with joints, and an assembly guide shows how they go together. An optional glareshield with an LED strip can
+go over the top.
 
 **Live designer:** https://lewismoten.github.io/avioweave-cockpit-designer/ (any current browser; nothing to install)
 
-> Status: 0.2.0. 59 gauges (29 from the AvioWeave Cockpit library 0.2.0, 30 added here), working knobs and
-> switches during Demo run, 15 vehicle presets, laser SVG export, save and load in the browser. Tested with unit tests and a headless Chromium test (see Tests). It draws
-> pictures of instruments for games, simulators and panel making; it is **not** for real navigation. **Check every
-> cutout against your real parts before you cut.**
+> Status: 0.3.0. 7 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
+> working knobs and switches during Demo run, 15 vehicle presets and a full-width hardware sample, tiling with four
+> joint styles, a glareshield, laser SVG, nested sheets and an assembly guide, a 3D view, save and load in the
+> browser. Tested with unit tests and a headless Chromium test (see Tests). It draws pictures of instruments for
+> games, simulators and panel making; it is **not** for real navigation. **Some hardware sizes are estimates (drawn
+> hatched): measure your devices, and check every cutout against your real parts, before you cut.**
 
 ![The designer with the classic trainer panel: gauge list on the left, the panel in the middle, properties on the right](docs/designer-1440x760.png)
 
@@ -69,9 +74,146 @@ python3 -m http.server 8000     # then open http://localhost:8000/
 - **Undo everything.** Loading a preset, a saved panel or a JSON file is one undo step too, so Ctrl+Z gets your
   previous panel back.
 
+## Your hardware
+
+The first group in the list is **Your hardware**: the AvioWeave family's USB devices, with generic names. Drop one
+on the panel and it appears at its real size, drawn as seen from the front, with dashed red lines where the laser
+cuts. Select it to see where each number comes from, and how much room its body needs behind the panel (dotted box).
+
+| Device | Fits the panel how | Size on the panel (mm) | Screw holes | Sizes from |
+| --- | --- | --- | --- | --- |
+| Instrument display panel | faceplate, in front (body through one opening) or behind (screen window, knob and button holes) | 94 x 85 | 4 x 4.5 mm, 85 x 76 mm apart | maker's 1:1 template; *front* adds the stand hinge clearance, an **estimate** |
+| Radio panel | faceplate, in front or behind | 283 x 85.1 | 4 x 4.5 mm, 274 x 76 mm apart | maker's 1:1 template (front and side views: 261 x 79 mm rear body) |
+| Autopilot panel | faceplate, in front | 282 x 84 | as the radio panel | maker's technical specifications, plus the maker's note that the radio panel's mounting sizes apply |
+| Switch panel | faceplate, in front | 282 x 84 | as the radio panel | as the autopilot panel |
+| Throttle quadrant | slides in from the panel's lower edge | 279 x 160 slot | none | maker's overall size (273 mm wide, 382 mm deep); the slot height is an **estimate** |
+| Yoke | slides in from the panel's lower edge | 279 x 150 slot | none | maker's overall size (273 mm wide, 410 mm deep); the slot height is an **estimate** |
+| HOTAS throttle | slides in from the panel's lower edge | 231 x 120 slot | none | a retail listing's size: an **estimate** |
+
+Rules the designer keeps:
+
+- **Every number has a source**, recorded in `app/hardware.js` and listed under *Selection* > *Where these numbers
+  come from*: *measured by owner*, *maker's published data* (with a link), or *estimate, measure before cutting*.
+  Dimensions are facts; the drawings they come from are cited, not copied.
+- **Estimates are drawn hatched with a MEASURE badge**, the palette says *measure first*, and every export (laser
+  SVG description, export dialog, part files, assembly guide) says MEASURE BEFORE CUTTING and names what to check.
+- A **slide-in** device cuts a U-shaped slot open at the panel's lower edge, so it always sits on that edge (moving
+  it up or down does nothing; it does not turn).
+- The rudder pedals are not here: they don't mount on a panel.
+
+Sources:
+
+- Instrument display panel: maker's mounting template, May 2009 v1, 1:1, with labeled dimensions (85 and 76 mm hole
+  spacing, 4.5 mm holes, 73 x 57 mm body, M4 pan head screws with plastic washers),
+  https://web.archive.org/web/2015/http://www.saitek.com/manuals/PZ46_TEMPLATE_1%20-%20May09.pdf. Button, knob and
+  screen positions are traced from the 1:1 drawing (about +-0.3 mm).
+- Radio panel: maker's mounting template, May 2009 v1, 1:1 (274 and 76 mm hole spacing, 261 mm wide and 79 mm high
+  rear body, M4 pan head screws),
+  https://web.archive.org/web/2015/http://www.saitek.com/manuals/PZ69_TEMPLATE_1%20-%20May09.pdf.
+- Autopilot and switch panels: maker's support article, *Construction dimensions for Flight Panels* (the radio
+  panel's mounting dimensions also apply),
+  https://support.logi.com/hc/en-us/articles/360023177074-Construction-dimensions-for-Flight-Panels, and technical
+  specifications (282 x 84 mm front),
+  https://support.logi.com/hc/en-us/articles/360023303134-Flight-Multi-Panel-Technical-Specifications.
+- Yoke: maker's product page (base 273 mm wide, 410 mm deep, 208 mm high),
+  https://flyhoneycomb.com/products/alpha-flight-controls.
+- Throttle quadrant: maker's product page (273 mm wide, 382 mm deep, 198 mm high),
+  https://eu.flyhoneycomb.com/fr/products/bravo-throttle-quadrant.
+- HOTAS throttle: a retail listing (225 x 185 x 170 mm),
+  https://www.redcorp.com/en/product/game-controller/logitech/g-saitek-pro-flight-x56-rhino-945-000059/31907734.
+
+### Measure it
+
+**Measure it...** (under Your hardware, or under *Selection* for a device to start from its numbers) is a form for
+your own measurements, in millimeters, from the **top-left corner of the front face**, x to the right, y down:
+overall width and height, corner radius, screw hole diameter and positions (one `x, y` per line), the openings
+(`rect x y width height label` or `circle cx cy diameter label`, one per line), or the slot width and depth for a
+slide-in device, and the depth the body needs behind the panel. A preview shows the cut lines as you type.
+*Save to this browser* adds it to Your hardware marked *measured*; *Download my-panels.json* writes the file to keep
+in the repository; *Import...* reads one back. A measured device with the same id as one of ours replaces ours.
+
+### Minimum web
+
+Laser-cut sheet cracks where too little material is left between holes. The designer keeps at least the **minimum
+web** (default 6 mm, under *Laser and tiles*) between holes of different items, between a hole and the panel edge
+(a slot may run out of the lower edge), and between a hole and a tile seam. Where it is less, a red line joins the
+two spots and *Laser and tiles* lists it; overlapping faceplates are shaded red. When you drag hardware, its edges
+snap to "touching" and to "one web apart" from other physical items.
+
+## Laser bed, tiles and joints
+
+*Laser and tiles* (right side) sets the machine and material:
+
+| Machine | Sheet | Cut area | Notes |
+| --- | --- | --- | --- |
+| Pro model (default) | up to 20 x 18 in | about 19.5 x 11 in | the passthrough slot takes 20 in wide sheet up to 1/4 in thick, any length (tick *Passthrough slot*) |
+| Base model | up to 20 x 18 in (common 12 x 20 in sheets fit) | about 19.5 x 11 in | |
+| Small model | 12 x 12 in | 11 x 8.5 in | |
+| Custom | you type it | you type it | |
+
+Sources: the maker's tech specs, Performance Series (material up to 20 in wide and 18 in deep, unlimited depth on the
+Pro; cutting area about 19.5 x 11 in), https://glowforge.com/b/tech-specs/performance; Pro Passthrough support
+article (20 in wide, up to 1/4 in thick, as long as you want),
+https://support.glowforge.com/hc/en-us/articles/360047669153-pro-passthrough; Craft Series tech specs (12 x 12 in
+material, 8.5 x 11 in cutting area), https://glowforge.com/b/tech-specs/craft. A laser cannot reach the sheet's
+edges, so each part must fit the cut area less the **margin** (default 6 mm). Material thickness defaults to 1/8 in
+(3 mm) plywood or acrylic; **kerf** (the width the beam burns away, default 0.2 mm) and the joint **fit** gap are
+yours to set after a test cut.
+
+![A 40 in wide home cockpit split into six tiles, with your hardware and the Laser and tiles settings](docs/home-cockpit-1440x760.png)
+
+- **Split to fit bed** places the fewest seams that make every tile fit the cut area, each seam at least one web
+  away from every cutout and screw hole (and off the faceplates where it can). Drag a blue seam by the round grip at
+  either end, or type its position; *+ Seam* adds one, *No seams* removes them. A seam through a cutout turns red.
+- **Joint styles** (all drawn kerf/2 outward on every mating edge, so they meet after cutting, plus the fit gap):
+  - *Straight seam + backer strip*: 40 mm strips behind each seam, with screw holes, exported as extra parts;
+  - *Puzzle / dovetail tabs* (16 mm heads, 10 mm deep, about one per 90 mm);
+  - *Bowtie (butterfly) keys*: notches in both tiles and a separate key to glue in;
+  - *Finger joint* (12 mm fingers, 8 mm deep).
+  Tabs only go where they stay one web away from every hole; next to a slot they point into the other tile. Where a
+  seam has no room for any, it is a plain butt joint and the export says so.
+- Every tile and strip has its **part number** engraved (A1, B1, ... by column and row; S1 strips; K1 keys; W wall
+  parts) and an arrow for each neighbor (`A2 -> joins B2`), on a blue **LABEL** layer: engrave it lightly, or set it
+  to ignore.
+
+## Glareshield
+
+*Glareshield* (right side) adds a hood over the panel's top: a **top plate** sticking out from the panel's face, a
+**fascia** wall of the height you set hanging from its front edge, **side pieces**, and an optional **LED strip**
+channel under the plate (a low ledge hides the strip from your eyes; a hole passes its wire). Pick a shape (*Curved*,
+*Angled*, *Arch*, *Straight*) or edit the outline points (seen from above: across the panel, out from its face; a
+*Round* point becomes a curve of that radius). Curves are cut either as **kerf-bent** strips (rows of staggered slits
+over exactly the curve's length, measured as angle x radius, so flat sheet bends to it) or as **stacked ribs**.
+A radius under 6 x the material thickness gets a warning. Tabs on the fascia, sides and ledge fit slots in the plate
+(never inside a bend). Parts longer than the bed are split, with splice plates.
+
+![The glareshield seen from above in the side pane: the hood outline, its curves and the LED channel](docs/glareshield-top.png)
+
+## Exports for large panels
+
+*Export...* > *Tiles, parts and assembly guide*:
+
+- **Download nested sheets SVG**: every part laid out on sheets the size of the cut area (dashed green GUIDE boxes,
+  never cut), one after another.
+- **Download each part**, or one at a time under *Parts one by one*: one SVG per part, the page sized to the bed.
+- **Download assembly guide SVG** or **Print guide / PDF...** (choose *Save as PDF* in the print dialog): the whole
+  panel with tile outlines and numbers, joints, screw holes, slots, hatched estimates and the glareshield; a parts
+  list with sizes and whether each fits the bed; fasteners and supplies; steps; and every warning.
+
+![The assembly guide for the home cockpit](docs/assembly-guide.png)
+
+## 3D view
+
+**3D** in the header (or *3D view...* under Glareshield) shows the panel with its holes, the gauges and devices on
+it, grey boxes for the room their bodies need behind it, and the glareshield with its LED light. Drag to turn it,
+scroll to zoom. three.js (vendored, MIT) loads only when you open it.
+
+![The home cockpit in 3D: the hood and its LED strip over the panel](docs/glareshield-3d.png)
+
 ## Vehicle presets
 
-Pick one from *Vehicle preset...* in the header. The two trainers are the cockpit library's own `classic-trainer`
+Pick one from *Vehicle preset...* in the header (*Built from your hardware* at the end of the list has the
+full-width home cockpit). The two trainers are the cockpit library's own `classic-trainer`
 and `glass-trainer` presets, laid out cell for cell at real size (same gauges, same places). The others are built
 from centered rows with equal gaps. Each has an engraved name plate. The numbers on the dials are made-up examples, not any real vehicle's limits.
 
@@ -91,7 +233,7 @@ and the file opens at true size in laser software (for example the Glowforge app
 
 | Layer (SVG group id) | Color | What is in it |
 | --- | --- | --- |
-| `CUT` | red `#ff0000`, hairline | instrument cutouts, screw holes, rectangles set to *Cut*, and the panel outline (last, so the panel drops free after the inside cuts) |
+| `CUT` | red `#ff0000`, hairline | instrument cutouts, device openings, screw holes, rectangles set to *Cut*, and the panel outline with any slide-in slots notched in (last, so the panel drops free after the inside cuts) |
 | `ENGRAVE` | black `#000000` | text, lines, rectangles set to *Engrave*, and (optional) an outline where each gauge sits |
 
 - **Only gauges with a physical profile get a cutout.** Pick one under *Selection* > *Cutout*. The export dialog lists
@@ -126,10 +268,12 @@ lists them.
 
 ### Your own profiles
 
-Measured profiles for your own physical panels (for example the AvioWeave family's USB switch, radio and multi
-panels) go in [`profiles/my-panels.json`](profiles/my-panels.json). It is **empty on purpose**: those panels have not
-been measured yet, and a guessed cutout wastes material. Fill in real caliper measurements, then reload the page.
-You can also load such a file in the page with **Add measured profiles...** under *Panel* (kept in this browser).
+Your measurements go in [`profiles/my-panels.json`](profiles/my-panels.json). It is **empty on purpose**: nothing
+in it has been measured yet, and a guessed cutout wastes material. It has two lists: `profiles` (instrument cutouts,
+below) and `devices` (whole devices for Your hardware, written by the **Measure it** form; the file's
+`deviceExample` shows the fields, all in mm from the front face's top-left corner). Fill in real caliper
+measurements, then reload the page. You can also load profiles in the page with **Add measured profiles...** under
+*Panel*, and devices with *Import...* in Measure it (kept in this browser).
 
 ```json
 {
@@ -175,7 +319,7 @@ Browser storage belongs to this browser on this computer; export a backup to kee
 
 ```json
 {
-  "format": "avioweave-cockpit-layout", "version": 1,
+  "format": "avioweave-cockpit-layout", "version": 2,
   "name": "My panel", "units": "in",
   "panel": { "width": 304.8, "height": 177.8, "radius": 6.35, "color": "#20252b" },
   "grid": { "pitch": 6.35, "show": true, "snap": true },
@@ -183,18 +327,24 @@ Browser storage belongs to this browser on this computer; export a backup to kee
     { "id": "g1", "kind": "gauge", "type": "airspeed", "x": 12.7, "y": 12.7, "w": 82.55, "h": 82.55, "rot": 0, "profile": "round-80", "options": {} },
     { "id": "t1", "kind": "text", "text": "MASTER", "x": 12.7, "y": 100, "w": 30, "h": 6, "size": 4, "align": "center", "font": "sans-serif", "rot": 0 },
     { "id": "l1", "kind": "line", "x1": 12.7, "y1": 108, "x2": 95, "y2": 108, "width": 0.5 },
-    { "id": "r1", "kind": "rect", "x": 120, "y": 20, "w": 30, "h": 15, "rot": 0, "width": 0.5, "radius": 1, "layer": "cut" }
-  ]
+    { "id": "r1", "kind": "rect", "x": 120, "y": 20, "w": 30, "h": 15, "rot": 0, "width": 0.5, "radius": 1, "layer": "cut" },
+    { "id": "d1", "kind": "device", "device": "radio-panel", "mount": "front", "x": 160, "y": 20, "w": 283, "h": 85.1, "rot": 0 }
+  ],
+  "machine": { "preset": "hobby-pro", "materialW": 508, "materialH": 457.2, "cutW": 495.3, "cutH": 279.4, "margin": 6, "thickness": 3.175, "kerf": 0.2, "web": 6, "passthrough": false },
+  "tiling": { "joint": "puzzle", "seamsX": [324.7], "seamsY": [], "fit": 0 },
+  "wall": { "enabled": false, "height": 50, "depth": 110, "points": [{ "x": 0, "z": 110, "smooth": false, "r": 0 }, { "x": 1016, "z": 110, "smooth": false, "r": 0 }], "curve": "kerf", "corner": "tabs", "led": { "enabled": true, "width": 10, "ledge": 14, "holeX": 30, "holeD": 8 } }
 }
 ```
 
 Every length is in **millimeters**, whatever `units` says (that is only what the page shows). `rot` is 0, 90, 180 or
 270. `profile` is a cutout profile id or `null`. `options` go over the gauge's defaults, as in the cockpit library.
+A `device` item names a Your hardware device and how it is fitted (`front`, `behind` or `slide`). `machine`,
+`tiling` and `wall` are new in version 2; version 1 files load with the defaults.
 [`examples/`](examples/) has two complete layouts.
 
 ## Gauges
 
-The 29 gauges of the [AvioWeave Cockpit](https://github.com/lewismoten/avioweave-cockpit) library 0.2.0 come from
+The 29 gauges of the [AvioWeave Cockpit](https://github.com/lewismoten/avioweave-cockpit) library 0.2.1 come from
 its vendored `src/`: airspeed, attitude, altimeter, turn coordinator, heading indicator, vertical speed, clock and
 magnetic compass (Flight); HSI, VOR, ADF and autopilot (Navigation); PFD, MFD and engine strip (Glass displays);
 tachometer, oil, fuel, manifold pressure, fuel flow and EGT/CHT (Engine); ammeter/voltmeter, suction and the
@@ -243,8 +393,8 @@ and `physical` (a suggested cutout profile id). Each has a short plain-language 
 
 The rule: where the library has a gauge that does the same job as one of ours, the designer uses the library's and
 drops ours, and old saved layouts keep loading through a type alias (`TYPE_ALIASES` in `app/catalog.js`). With
-library 0.2.0 no gauge qualified, so none was dropped and the alias list is empty (the mechanism is in place and
-tested):
+library 0.2.0 and 0.2.1 no gauge qualified, so none was dropped and the alias list is empty (the mechanism is in
+place and tested):
 
 | Ours | Library | Why both stay |
 | --- | --- | --- |
@@ -260,27 +410,34 @@ Colored arcs, red lines and limits on every dial are made-up examples; set real 
 
 ## Libraries it uses
 
-Both are vendored (copied into `vendor/`), so the page needs no install and no build step. Each copy has a
+They are vendored (copied into `vendor/`), so the page needs no install and no build step. Each copy has a
 `VERSION.md` with the exact version and commit.
 
 - **AvioWeave Cockpit** (MIT), the gauge library: `vendor/avioweave-cockpit/`. Update it with
   `npm run sync-cockpit` (latest tag on GitHub, or `main` when nothing is tagged) or
-  `npm run sync-cockpit -- --ref v0.2.0` (the version vendored now), or from a local clone with `-- --from <clone> --ref <tag>`.
+  `npm run sync-cockpit -- --ref v0.2.1` (the version vendored now), or from a local clone with `-- --from <clone> --ref <tag>`.
 - **Anywhere Store** (MIT, Lewis Moten), browser storage: `vendor/anywhere-store/`. Update it with
   `npm run sync-anywhere-store -- --from <anywhere-store clone> [--ref <tag>]`.
+- **three.js** r170 (MIT), for the 3D view only: `vendor/three/`, copied from the cockpit library's demo; loaded on
+  demand.
 
 Then run the tests.
 
 ## Tests
 
 ```sh
-npm test       # unit tests: snapping, undo/redo, model, laser SVG, profiles, storage, presets, gauges, catalog, repository checks
+npm test       # unit tests: snapping, undo/redo, model, laser SVG, profiles, storage, presets, gauges, catalog,
+               # hardware profiles, web check, tiling, joints (kerf and fit), glareshield, part exports, repository checks
 ```
 
 The browser test drives the real page in headless Chromium (Playwright): drag a gauge from the list, grid and edge
 snapping, nudges, undo/redo, the Text tool, a cutout profile, save, reload, load, the laser SVG download and the
 PNG, knobs and switches during Demo run (and plain selection with it off), and that the right column scrolls to
-its end. It also screenshots the page at 1440x760 and 1280x700, every preset, and a sheet of every designer gauge.
+its end. For hardware it drags a device from Your hardware, switches a mount, checks slide-ins stay on the lower
+edge and the web warning, loads the full-width sample, drags a seam, splits to fit, downloads the nested sheets,
+the assembly guide and the laser SVG, opens the 3D view and saves a device through Measure it. It also screenshots
+the page at 1440x760 and 1280x700, every preset, the home cockpit, the guide, the glareshield and a sheet of every
+designer gauge.
 
 ```sh
 python3 -m http.server 8000 &                                    # serve the repository

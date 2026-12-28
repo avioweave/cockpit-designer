@@ -4,6 +4,7 @@
 
 import { drawPanel, ENGRAVE_INK } from './view.js';
 import { drawGauge } from './catalog.js';
+import { drawDevice } from './hardware-draw.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const r3 = (v) => String(Math.round(v * 1000) / 1000);
@@ -11,15 +12,15 @@ const r3 = (v) => String(Math.round(v * 1000) / 1000);
 // px per mm so the longest side stays under maxPx
 const pickScale = (L, want, maxPx) => Math.min(want, maxPx / Math.max(L.panel.width, L.panel.height));
 
-export function panelPNG(L, { state, profiles, pxPerMM = 8, maxPx = 6000 } = {}) {
+export function panelPNG(L, { state, profiles, devices, pxPerMM = 8, maxPx = 6000 } = {}) {
   const s = pickScale(L, pxPerMM, maxPx);
   const c = document.createElement('canvas');
   c.width = Math.ceil(L.panel.width * s); c.height = Math.ceil(L.panel.height * s);
-  drawPanel(c.getContext('2d'), L, s, { state, profiles });
+  drawPanel(c.getContext('2d'), L, s, { state, profiles, devices });
   return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
 }
 
-export function panelSVG(L, { state, pxPerMM = 8 } = {}) {
+export function panelSVG(L, { state, devices, pxPerMM = 8 } = {}) {
   const parts = [];
   const W = L.panel.width, H = L.panel.height;
   parts.push(`<rect x="0" y="0" width="${r3(W)}" height="${r3(H)}" rx="${r3(L.panel.radius || 0)}" fill="${esc(L.panel.color)}" stroke="#59616a" stroke-width="0.3"/>`);
@@ -33,6 +34,11 @@ export function panelSVG(L, { state, pxPerMM = 8 } = {}) {
       const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
       const tf = it.rot ? ` transform="rotate(${it.rot} ${r3(cx)} ${r3(cy)})"` : '';
       parts.push(`<image x="${r3(cx - iw / 2)}" y="${r3(cy - ih / 2)}" width="${r3(iw)}" height="${r3(ih)}"${tf} href="${c.toDataURL('image/png')}"/>`);
+    } else if (it.kind === 'device') {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(it.w * pxPerMM)); c.height = Math.max(1, Math.round(it.h * pxPerMM));
+      drawDevice(c.getContext('2d'), { ...it, x: 0, y: 0 }, devices?.byId[it.device], pxPerMM, {});
+      parts.push(`<image x="${r3(it.x)}" y="${r3(it.y)}" width="${r3(it.w)}" height="${r3(it.h)}" href="${c.toDataURL('image/png')}"/>`);
     } else if (it.kind === 'text') {
       const ax = it.align === 'left' ? it.x : it.align === 'right' ? it.x + it.w : it.x + it.w / 2;
       const anchor = it.align === 'left' ? 'start' : it.align === 'right' ? 'end' : 'middle';

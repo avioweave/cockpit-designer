@@ -4,7 +4,7 @@ Copied by `npm run sync-cockpit`. Do not edit these files here: change the cockp
 then sync again (`npm run sync-cockpit -- --ref vX.Y.Z`).
 
 - Package: @lewismoten/avioweave-cockpit
-- Version: 0.2.0
-- Ref: v0.2.0
-- Commit: 99181f8e48a1228586aa68f9b98c8efb2a80f131
+- Version: 0.2.1
+- Ref: v0.2.1
+- Commit: 95c4620966608b19615def47e213293839c99420
 - Source: https://github.com/lewismoten/avioweave-cockpit

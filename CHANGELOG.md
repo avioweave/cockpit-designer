@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0
+
+Physical hardware becomes the main thing you lay out, and a panel bigger than the laser bed can be cut in tiles.
+
+- **Your hardware** palette group: instrument display panel, radio panel, autopilot panel, switch panel, throttle
+  quadrant, yoke and HOTAS throttle (generic names). Each device has its real outline, cut openings (front or behind
+  mounting for faceplates), screw holes, a keep-out box for its body, a front-view drawing and a source for every
+  number: maker's published template, maker's published size, measured by owner, or an estimate. Anything resting
+  on an estimate is drawn hatched with a MEASURE badge, and every export warns about it.
+- The radio panel template (front and side views) gives the long panels' 274 x 76 mm screw pattern and the
+  261 x 79 mm rear body; the instrument display template gives its 85 x 76 mm pattern and 73 x 57 mm body. The yoke
+  and quadrant use the maker's overall sizes; how far their slots reach up the panel is an estimate.
+- Slide-in devices (yoke, quadrant, HOTAS throttle) cut a slot open at the panel's lower edge and stay on that edge.
+- **Measure it** form: overall size, screw holes from the top-left corner, openings, slot width and depth, depth
+  behind the panel; live preview; saves in the browser; downloads and imports `profiles/my-panels.json` (new
+  `devices` list).
+- **Minimum web** check (default 6 mm): red marks on the panel where holes come too close to each other, to an edge
+  or to a tile seam, or where faceplates overlap. Physical items also snap to "one web apart".
+- **Laser and tiles**: machine presets from the maker's published specs (Pro model by default, with a passthrough
+  switch; base and small models; custom), material thickness, kerf, margin. *Split to fit bed* places seams that
+  keep clear of every cutout; drag the blue seams by their grips or type their positions. Joints: straight seam
+  with backer strips (extra parts), puzzle (dovetail) tabs, bowtie keys or finger joints, all kerf-compensated with
+  an optional fit gap; tabs point toward whichever side has room.
+- **Glareshield**: an optional hood with a top plate, a front wall of straight stretches and rounded corners
+  (curved, angled, arch, straight shapes, or edit the points), side pieces and an LED strip channel with a ledge
+  and wire hole. Curves are kerf-bent strips (slit zone as long as the arc) or stacked ribs. Parts longer than the
+  bed are split with splice plates.
+- **Export**: one SVG per part sized to the bed, a nested sheet layout, and a printable assembly guide (tile
+  outlines and numbers, joints, screws, glareshield, parts list, fasteners and supplies, steps, warnings). Parts are
+  engraved with their number and "A2 -> joins B2" arrows on a separate LABEL layer. The single-panel laser SVG now
+  cuts device openings and notches slots into the outline.
+- **3D view**: the panel, devices, body room behind it and the glareshield with its LED light, drawn with three.js
+  loaded only when you open it.
+- Sample *Home cockpit, full width (your hardware)*: a 40 in panel in six tiles with puzzle joints and a curved
+  glareshield.
+- Layout format version 2 (`machine`, `tiling`, `wall`, and `device` items); version 1 files still load.
+- AvioWeave Cockpit library 0.2.1 vendored (unlit gear lamps dark gray, a five-row glass trainer, trim and gear
+  ownership badges, hangar model-state wiring). The glass trainer preset follows the new five-row layout.
+
 ## 0.2.0
 
 - AvioWeave Cockpit library 0.2.0 vendored (29 gauges, up from 11): PFD, MFD, HSI, VOR, ADF, compass, autopilot,

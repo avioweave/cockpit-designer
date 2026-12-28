@@ -17,14 +17,24 @@ import { buildProfiles, bezelSizeMM } from './profiles.js';
 import { laserSVG } from './svg-export.js';
 import { openPanelStore } from './storage.js';
 import { VEHICLES, vehicleLayout } from './vehicles.js';
+import { SAMPLES } from './samples.js';
 import { demoState, levelState } from './sim.js';
 import { PanelView } from './view.js';
 import { panelPNG, panelSVG } from './picture.js';
 import { toMM, show, nudgeStep, MM_PER_IN } from './units.js';
 import { VERSION } from './version.js';
+import { buildDevices, deviceGeometry, deviceSize, defaultMount, mountsOf, MOUNT_LABEL, KIND_LABEL, sourcesUsed, statusOf, profileFromForm, deviceProblems } from './hardware.js';
+import { drawDevice } from './hardware-draw.js';
+import { MACHINE_PRESETS, MACHINE_SOURCES, applyPreset, usable, passthroughOn } from './machine.js';
+import { collectCuts, avoidBoxes, checkClearance } from './cuts.js';
+import { autoSeams, tileCells, oversizeTiles } from './tiling.js';
+import { JOINTS } from './joints.js';
+import { wallTopSVG, wallShape, wallParts } from './wall.js';
+import { buildProject } from './parts.js';
+import { partSVG, nestedSVG, assemblyGuideSVG } from './export-parts.js';
 
 const KEY = 'avioweave-cockpit-designer';
-const LS_DRAFT = `${KEY}:draft`, LS_PREFS = `${KEY}:prefs`, LS_PROFILES = `${KEY}:profiles`;
+const LS_DRAFT = `${KEY}:draft`, LS_PREFS = `${KEY}:prefs`, LS_PROFILES = `${KEY}:profiles`, LS_DEVICES = `${KEY}:devices`;
 const $ = (id) => document.getElementById(id);
 const ls = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -39,13 +49,16 @@ let tool = 'select';
 let extraProfiles = [];
 let profiles = buildProfiles();
 let profileProblems = [];
+let devices = buildDevices();
+let fileDevices = [];
+let overlay = { warnings: [], showTiles: true };
 let store = null;
 let savedId = null, savedSnap = null;
 let savedList = [];
 let pendingDelete = null;
 let clipboard = null;
 let lastNudge = 0;
-const prefs = { snapObjects: true, cutLines: true, demo: true, level: 0.5, laserUnits: 'mm', faceOutlines: false, ...(ls.get(LS_PREFS) || {}) };
+const prefs = { snapObjects: true, cutLines: true, demo: true, level: 0.5, laserUnits: 'mm', faceOutlines: false, showTiles: true, ...(ls.get(LS_PREFS) || {}) };
 let simT = 0;
 let gaugeState = { ...DEFAULT_STATE };
 // What you set with knobs, buttons and switches during Demo run. Laid over the pretend numbers, so a heading bug
@@ -68,7 +81,18 @@ const app = {
   options: () => prefs,
   begin() { history.record(layout); },
   end() { history.discardIfUnchanged(layout); changed(); },
-  changedLive() { describeSelection(); },
+  changedLive() { computeOverlay(); describeSelection(); },
+  devices: () => devices,
+  overlay: () => overlay,
+  keepoutOf: (it) => (devices.byId[it.device] ? deviceGeometry(it, devices.byId[it.device]).keepout : null),
+  dropDevice(id, x, y) { addDevice(id, { x, y }); },
+  constrain(items) { keepSlidesDown(items); },
+  // extra snap targets while moving physical things: every other physical item grown by the minimum web, so an
+  // edge can snap to "just far enough" as well as "touching"
+  snapExtras(exclude) {
+    const w = layout.machine.web;
+    return layout.items.filter((it) => !exclude.has(it.id) && isPhysical(it)).map((it) => ({ x: it.x - w, y: it.y - w, w: it.w + 2 * w, h: it.h + 2 * w }));
+  },
   undoGesture() { const prev = history.undo(layout); if (prev) { layout = prev; history.future.pop(); } changed(); },
   select(ids, mode = 'replace') {
     if (mode === 'replace') selection.clear();
@@ -91,9 +115,24 @@ const view = new PanelView($('panel'), app);
 const GEOMETRY = ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'size', 'width', 'radius'];
 const tidy = (v) => Math.round(v * 1e4) / 1e4;   // 0.0001 mm: keeps saved JSON free of float noise like 44.449999999
 
+const isPhysical = (it) => it.kind === 'device' || (it.kind === 'gauge' && !!it.profile) || (it.kind === 'rect' && it.layer === 'cut');
+const isSlide = (it) => it.kind === 'device' && devices.byId[it.device]?.kind === 'slide-in';
+const turnable = (it) => !isSlide(it);
+// a slide-in device's slot is open at the panel's lower edge, so it always sits on that edge
+function keepSlidesDown(items) { for (const it of items) if (isSlide(it)) it.y = layout.panel.height - it.h; }
+
+// The red minimum-web warnings and the seams shown on the canvas.
+function computeOverlay() {
+  const cuts = collectCuts(layout, { profiles, devices });
+  overlay = { showTiles: prefs.showTiles, warnings: checkClearance(layout, cuts, { web: layout.machine.web, seamsX: layout.tiling.seamsX, seamsY: layout.tiling.seamsY }) };
+}
+
 function changed({ props = true } = {}) {
   for (const id of [...selection]) if (!layout.items.some((it) => it.id === id)) selection.delete(id);
+  keepSlidesDown(layout.items);
   for (const it of layout.items) for (const k of GEOMETRY) if (typeof it[k] === 'number') it[k] = tidy(it[k]);
+  layout.tiling.seamsX = layout.tiling.seamsX.map(tidy); layout.tiling.seamsY = layout.tiling.seamsY.map(tidy);
+  computeOverlay();
   ls.set(LS_DRAFT, { layout, savedId, savedSnap });
   $('undo-btn').disabled = !history.canUndo;
   $('redo-btn').disabled = !history.canRedo;
@@ -147,6 +186,28 @@ function addGauge(type, at) {
   selection.clear(); selection.add(it.id);
   changed();
   status(`Added ${GAUGES[type].title || type}. Drag it to move; drag a corner to resize; arrow keys nudge.`);
+}
+
+function addDevice(id, at) {
+  const p = devices.byId[id];
+  if (!p) { status(`There is no device called "${id}".`); return; }
+  const { w, h } = deviceSize(p);
+  let pos;
+  if (at) {
+    const box = { x: (at[0] ?? at.x) - w / 2, y: (at[1] ?? at.y) - h / 2, w, h };
+    const snap = snapMove(box, { others: [...layout.items.map(bbox), ...app.snapExtras(new Set())], panel: layout.panel, grid: layout.grid, objects: prefs.snapObjects, threshold: 7 / view.scale });
+    pos = { x: snap.x, y: snap.y };
+  } else {
+    pos = findFreeSpot(layout, w + 2 * layout.machine.web, h + 2 * layout.machine.web, layout.grid.pitch || 6.35, layout.machine.web);
+    pos = { x: pos.x + layout.machine.web, y: pos.y + layout.machine.web };
+  }
+  history.record(layout);
+  const it = makeItem(layout, 'device', { device: id, mount: defaultMount(p), x: pos.x, y: pos.y, w, h });
+  layout.items.push(it);
+  selection.clear(); selection.add(it.id);
+  changed();
+  const st = statusOf(p, it.mount);
+  status(`Added ${p.name}${p.kind === 'slide-in' ? ' (it slides up into a slot from the panel\'s lower edge)' : ''}.${st === 'estimate' ? ' Some of its sizes are estimates: MEASURE BEFORE CUTTING (see Selection).' : ''}`);
 }
 
 function measureText(text, size, font) {
@@ -299,8 +360,8 @@ function seg(options, current, onPick, label) {
 
 function rotateButtons(items) {
   return el('span', { class: 'row' },
-    el('button', { type: 'button', title: 'Turn a quarter left (Shift+R)', on: { click: () => edit(() => items.forEach((it) => rotateItem(it, 3))) } }, '\u21BA 90\u00b0'),
-    el('button', { type: 'button', title: 'Turn a quarter right (R)', on: { click: () => edit(() => items.forEach((it) => rotateItem(it, 1))) } }, '\u21BB 90\u00b0'),
+    el('button', { type: 'button', title: 'Turn a quarter left (Shift+R)', on: { click: () => edit(() => items.filter(turnable).forEach((it) => rotateItem(it, 3))) } }, '\u21BA 90\u00b0'),
+    el('button', { type: 'button', title: 'Turn a quarter right (R)', on: { click: () => edit(() => items.filter(turnable).forEach((it) => rotateItem(it, 1))) } }, '\u21BB 90\u00b0'),
     el('span', { class: 'small', text: `now ${items[0].kind === 'line' ? '-' : (items[0].rot || 0) + '\u00b0'}` }));
 }
 
@@ -315,6 +376,8 @@ function actionRow() {
 function renderProps() {
   renderSelection();
   renderPanelProps();
+  renderLaserProps();
+  renderWallProps();
   renderSaved();
 }
 
@@ -406,6 +469,8 @@ function renderSelection() {
         try { const o = JSON.parse(ta.value || '{}'); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error(); edit(() => { it.options = o; }); status('Options applied.'); }
         catch { status('Options must be a JSON object, like {"max": 200}.'); }
       } } }, 'Apply options'))));
+  } else if (it.kind === 'device') {
+    renderDeviceSelection(body, it, xy);
   } else if (it.kind === 'text') {
     body.append(
       el('div', { class: 'field' }, el('span', { text: 'Text' }), textInput(it.text, (v) => { it.text = v; fitText(it); }, { 'data-focus': true })),
@@ -438,6 +503,32 @@ function renderSelection() {
   body.append(actionRow());
 }
 
+const STATUS_TEXT = { measured: 'Measured by owner', published: 'From the maker\'s published data', estimate: 'Estimate: MEASURE BEFORE CUTTING' };
+const badge = (st) => el('span', { class: `badge ${st}`, text: STATUS_TEXT[st] || st });
+const sourceList = (srcs) => el('ul', { class: 'sources' }, srcs.map((q) => el('li', {},
+  el('span', { class: `dot ${q.kind}`, title: KIND_LABEL[q.kind] || q.kind }), ' ',
+  q.url ? el('a', { href: q.url, target: '_blank', rel: 'noopener', text: q.title }) : q.title)));
+
+function renderDeviceSelection(body, it, xy) {
+  const p = devices.byId[it.device];
+  const u = units();
+  if (!p) { body.append(el('p', { class: 'note', text: `Unknown device "${it.device}". Add its measured profile with Measure it (Your hardware, on the left).` })); return; }
+  const g = deviceGeometry(it, p);
+  const mounts = mountsOf(p);
+  body.append(
+    el('div', { class: 'field' }, el('span', { text: 'Device' }), el('strong', { text: p.name })),
+    el('div', { class: 'field' }, el('span', { text: 'Sizes' }), badge(g.status)),
+    g.unverified.length ? el('p', { class: 'note', text: `Not verified: ${g.unverified.join(', ')}. Measure your device and enter it with Measure it before cutting.` }) : '',
+    mounts.length > 1 ? el('div', { class: 'field' }, el('span', { text: 'Fitted' }), el('select', { 'aria-label': 'How it is fitted', on: { change: (e) => edit(() => { it.mount = e.target.value; }) } },
+      mounts.map((m) => el('option', { value: m, selected: m === it.mount }, MOUNT_LABEL[m])))) : el('p', { class: 'small', text: MOUNT_LABEL[mounts[0]] + (p.kind === 'slide-in' ? ': the slot is open at the panel\'s lower edge, so it stays on that edge.' : '.') }),
+    el('div', { class: 'field' }, el('span', { text: `X, Y (${u})` }), xy),
+    el('div', { class: 'field' }, el('span', { text: `Size (${u})` }), el('span', { class: 'small', text: `${show(it.w, u)} x ${show(it.h, u)} (its real size)` })),
+    p.kind === 'slide-in' ? '' : el('div', { class: 'field' }, el('span', { text: 'Turn' }), rotateButtons([it])),
+    el('p', { class: 'small', text: `Cuts: ${g.cuts.length} opening${g.cuts.length === 1 ? '' : 's'}, ${g.holes.length} screw hole${g.holes.length === 1 ? '' : 's'}${p.holes?.screw ? ` (${p.holes.screw})` : ''}. Behind the panel it needs ${show(g.keepout?.w || 0, u)} x ${show(g.keepout?.h || 0, u)} ${u}, ${show(g.keepout?.depth || 0, u)} ${u} deep (dotted box).` }),
+    el('details', {}, el('summary', { text: 'Where these numbers come from' }), sourceList(sourcesUsed(p, it.mount))),
+    el('div', { class: 'row' }, el('button', { type: 'button', title: 'Open the Measure it form with this device\'s numbers, to correct them with your own measurements', on: { click: () => openMeasure(p) } }, 'Measure it...')));
+}
+
 function renderPanelProps() {
   const body = $('panel-body');
   body.replaceChildren();
@@ -448,7 +539,7 @@ function renderPanelProps() {
     el('div', { class: 'field' }, el('span', { text: 'Name' }), textInput(layout.name, (v) => { layout.name = v; })),
     el('div', { class: 'field' }, el('span', { text: 'Units' }), seg([['in', 'inches'], ['mm', 'mm']], u, (v) => edit(() => { layout.units = v; }), 'Units shown')),
     el('div', { class: 'field' }, el('span', { text: `W, H (${u})` }), el('div', { class: 'pair' },
-      lengthInput(P.width, (v) => edit(() => { P.width = v; }), { min: 10 }), lengthInput(P.height, (v) => edit(() => { P.height = v; }), { min: 10 }))),
+      lengthInput(P.width, (v) => edit(() => { const k = v / P.width; layout.wall.points.forEach((q) => { q.x = Math.round(q.x * k * 10) / 10; }); P.width = v; }), { min: 10 }), lengthInput(P.height, (v) => edit(() => { P.height = v; }), { min: 10 }))),
     el('div', { class: 'field' }, el('span', { text: `Corner (${u})` }), lengthInput(P.radius || 0, (v) => edit(() => { P.radius = Math.max(0, v); }))),
     el('div', { class: 'field' }, el('span', { text: 'Color' }), color),
     el('div', { class: 'field' }, el('span', { text: `Grid (${u})` }), lengthInput(layout.grid.pitch, (v) => edit(() => { layout.grid.pitch = v; }), { min: 0.5 })),
@@ -462,6 +553,108 @@ function renderPanelProps() {
     profileProblems.length ? el('p', { class: 'note', text: `Skipped profiles: ${profileProblems.join(' | ')}` }) : '',
     el('div', { class: 'row' }, el('label', { class: 'file-btn', title: 'A JSON file like profiles/my-panels.json' }, 'Add measured profiles...',
       el('input', { type: 'file', accept: '.json,application/json', on: { change: (e) => loadProfileFile(e.target) } }))));
+}
+
+// ---- laser bed, tiles and joints
+function numberInput(value, onSet, { step = 0.1, min = 0, label } = {}) {
+  const inp = el('input', { type: 'number', step, min, value: Math.round(value * 1000) / 1000, 'aria-label': label });
+  inp.addEventListener('change', () => { const v = Number(inp.value); if (!Number.isFinite(v) || v < min) { status(`Please type a number of at least ${min}.`); inp.value = value; return; } onSet(v); });
+  return inp;
+}
+
+function splitToFit() {
+  const ctx = { profiles, devices };
+  const r = autoSeams(layout, { machine: layout.machine, joint: layout.tiling.joint, avoid: avoidBoxes(layout, ctx), cuts: collectCuts(layout, ctx) });
+  edit(() => { layout.tiling.seamsX = r.seamsX; layout.tiling.seamsY = r.seamsY; });
+  const n = (r.seamsX.length + 1) * (r.seamsY.length + 1);
+  status(r.errors.length ? r.errors.join(' ') : n === 1 ? 'The panel fits the bed in one piece: no seams needed.' : `Split into ${n} tiles. Drag a blue seam to move it; red marks show anything too close to it.`);
+}
+
+function renderLaserProps() {
+  const body = $('laser-body');
+  body.replaceChildren();
+  const m = layout.machine, u = units();
+  const preset = MACHINE_PRESETS.find((q) => q.id === m.preset) || MACHINE_PRESETS.at(-1);
+  const setM = (k) => (v) => edit(() => { m[k] = v; if (['materialW', 'materialH', 'cutW', 'cutH'].includes(k)) m.preset = 'custom'; });
+  const us = usable(m);
+  const cells = tileCells(layout, layout.tiling.seamsX, layout.tiling.seamsY);
+  const big = oversizeTiles(layout, layout.tiling.seamsX, layout.tiling.seamsY, m, layout.tiling.joint);
+  body.append(
+    el('div', { class: 'field' }, el('span', { text: 'Laser' }), el('select', { 'aria-label': 'Laser cutter', on: { change: (e) => edit(() => { Object.assign(m, applyPreset(m, e.target.value)); }) } },
+      MACHINE_PRESETS.map((q) => el('option', { value: q.id, selected: q.id === m.preset, title: q.long }, q.name)))),
+    el('p', { class: 'small', text: preset.long }),
+    el('label', { class: 'check', title: preset.passthroughAvailable ? 'Material feeds through a slot in the front: parts can be as long as you like' : 'This machine has no passthrough slot' },
+      el('input', { type: 'checkbox', checked: passthroughOn(m), disabled: !preset.passthroughAvailable, on: { change: (e) => edit(() => { m.passthrough = e.target.checked; }) } }), 'Passthrough slot (long parts, up to 1/4 in thick)'),
+    m.preset === 'custom' ? [
+      el('div', { class: 'field' }, el('span', { text: `Sheet (${u})` }), el('div', { class: 'pair' }, lengthInput(m.materialW, setM('materialW'), { min: 20 }), lengthInput(m.materialH, setM('materialH'), { min: 20 }))),
+      el('div', { class: 'field' }, el('span', { text: `Cut area (${u})` }), el('div', { class: 'pair' }, lengthInput(m.cutW, setM('cutW'), { min: 20 }), lengthInput(m.cutH, setM('cutH'), { min: 20 }))),
+    ] : '',
+    el('div', { class: 'field' }, el('span', { text: `Thickness (${u})` }), lengthInput(m.thickness, setM('thickness'), { min: 0.5 })),
+    el('div', { class: 'field' }, el('span', { text: 'Kerf (mm)' }), numberInput(m.kerf, setM('kerf'), { step: 0.01, label: 'Kerf in mm' })),
+    el('div', { class: 'field' }, el('span', { text: `Margin (${u})` }), lengthInput(m.margin, setM('margin'))),
+    el('div', { class: 'field' }, el('span', { text: `Min web (${u})` }), lengthInput(m.web, setM('web'), { min: 1 })),
+    el('p', { class: 'small', text: `Each part must fit ${show(us.w, u)} x ${Number.isFinite(us.h) ? show(us.h, u) : 'any length'} ${u} (cut area less the margin).` }),
+    el('details', {}, el('summary', { text: 'Machine sources' }), sourceList((preset.src || []).map((k) => ({ kind: 'published', ...MACHINE_SOURCES[k] })))),
+    el('h4', { text: 'Tiles' }),
+    el('div', { class: 'field' }, el('span', { text: 'Joint' }), el('select', { 'aria-label': 'Joint style', on: { change: (e) => edit(() => { layout.tiling.joint = e.target.value; }) } },
+      JOINTS.map((j) => el('option', { value: j.id, selected: j.id === layout.tiling.joint }, j.name)))),
+    el('div', { class: 'field' }, el('span', { text: 'Fit (mm)' }), numberInput(layout.tiling.fit, (v) => edit(() => { layout.tiling.fit = v; }), { step: 0.01, label: 'Joint fit gap in mm' })),
+    el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'primary', title: 'Place seams so every tile fits the bed and no seam runs through a cutout', on: { click: splitToFit } }, 'Split to fit bed'),
+      el('button', { type: 'button', on: { click: () => edit(() => { layout.tiling.seamsX.push(Math.round(layout.panel.width / 2)); layout.tiling.seamsX.sort((a, b) => a - b); }) } }, '+ Seam |'),
+      el('button', { type: 'button', on: { click: () => edit(() => { layout.tiling.seamsY.push(Math.round(layout.panel.height / 2)); layout.tiling.seamsY.sort((a, b) => a - b); }) } }, '+ Seam \u2014'),
+      el('button', { type: 'button', disabled: !layout.tiling.seamsX.length && !layout.tiling.seamsY.length, on: { click: () => edit(() => { layout.tiling.seamsX = []; layout.tiling.seamsY = []; }) } }, 'No seams')),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: prefs.showTiles, on: { change: (e) => { prefs.showTiles = e.target.checked; savePrefs(); computeOverlay(); view.render(); } } }), 'Show seams on the panel'),
+    el('p', { class: big.length ? 'note' : 'small', text: `${cells.length} tile${cells.length === 1 ? '' : 's'}${cells.length > 1 ? ` (${cells.map((c) => c.id).join(', ')})` : ''}: ${big.length ? `${big.map((b) => b.id).join(', ')} too big for the bed. Press Split to fit bed.` : 'every tile fits the bed.'}` }));
+  const seamRows = [];
+  for (const [axis, key, word] of [['x', 'seamsX', 'Across at'], ['y', 'seamsY', 'Down at']]) {
+    layout.tiling[key].forEach((v, i) => seamRows.push(el('div', { class: 'field' }, el('span', { text: `${word}` }),
+      el('div', { class: 'pair' }, lengthInput(v, (nv) => edit(() => { layout.tiling[key][i] = nv; layout.tiling[key].sort((a, b) => a - b); }), { min: 10 }),
+        el('button', { type: 'button', class: 'danger', 'aria-label': `Remove seam at ${show(v, u)} ${u}`, on: { click: () => edit(() => { layout.tiling[key].splice(i, 1); }) } }, 'Remove')))));
+    void axis;
+  }
+  if (seamRows.length) body.append(...seamRows);
+  const w = overlay.warnings;
+  body.append(el('h4', { text: `Web check (${w.length})` }),
+    w.length ? el('ul', { class: 'warn-list' }, w.slice(0, 8).map((x) => el('li', { text: x.message })), w.length > 8 ? el('li', { text: `...and ${w.length - 8} more (all listed in Export).` }) : '')
+      : el('p', { class: 'small', text: `Every hole has at least ${show(m.web, u)} ${u} of material around it.` }));
+}
+
+// ---- glareshield
+function renderWallProps() {
+  const body = $('wall-body');
+  body.replaceChildren();
+  const w = layout.wall, u = units(), W = layout.panel.width;
+  const setW = (fn) => edit(fn);
+  body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: w.enabled, on: { change: (e) => setW(() => { w.enabled = e.target.checked; }) } }), 'Glareshield over the panel top'));
+  if (!w.enabled) { body.append(el('p', { class: 'small', text: 'A hood over the panel: a top plate, a front wall with straight or curved stretches, side pieces, and an optional LED strip shining down. Its parts are added to the laser export.' })); return; }
+  const depthNow = Math.max(...w.points.map((q) => q.z));
+  const shapeBtn = (k, t) => el('button', { type: 'button', on: { click: () => setW(() => { w.points = wallShape(k, W, depthNow); }) } }, t);
+  const top = el('div', { class: 'wall-top' });
+  top.innerHTML = wallTopSVG(w, W, { thickness: layout.machine.thickness, width: 260 });
+  const stretch = Number(top.firstChild?.dataset?.stretch || 1);
+  top.append(el('p', { class: 'small', text: `Seen from above${stretch > 1 ? ` (depth drawn ${stretch}x)` : ''}: blue = panel face, orange = kerf-bent curves, yellow = LED channel.` }));
+  const res = wallParts(w, W, { thickness: layout.machine.thickness, kerf: layout.machine.kerf });
+  body.append(
+    top,
+    el('div', { class: 'row' }, shapeBtn('curved', 'Curved'), shapeBtn('angled', 'Angled'), shapeBtn('arch', 'Arch'), shapeBtn('straight', 'Straight')),
+    el('div', { class: 'field' }, el('span', { text: `Height (${u})` }), lengthInput(w.height, (v) => setW(() => { w.height = v; }), { min: 10 })),
+    el('div', { class: 'field' }, el('span', { text: `Depth (${u})` }), lengthInput(depthNow, (v) => setW(() => { const k = v / depthNow; w.points = w.points.map((q) => ({ ...q, z: Math.round(q.z * k * 10) / 10 })); w.depth = v; }), { min: 10 })),
+    el('div', { class: 'field' }, el('span', { text: 'Curves' }), seg([['kerf', 'Kerf-bent'], ['ribs', 'Stacked ribs']], w.curve, (v) => setW(() => { w.curve = v; }), 'How curves are made')),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!w.led?.enabled, on: { change: (e) => setW(() => { w.led.enabled = e.target.checked; }) } }), 'LED strip channel under the plate'),
+    w.led?.enabled ? el('div', { class: 'field' }, el('span', { text: 'LED (mm)' }), numberInput(w.led.width, (v) => setW(() => { w.led.width = v; }), { step: 0.5, min: 3, label: 'LED strip width in mm' })) : '',
+    el('details', {}, el('summary', { text: `Outline points (${w.points.length})` }),
+      el('p', { class: 'small', text: `Seen from above: across the panel from its left edge, and out from its face (${u}). A round point becomes a curve of that radius.` }),
+      ...w.points.map((q, i) => el('div', { class: 'pt-row' },
+        lengthInput(q.x, (v) => setW(() => { q.x = v; })), lengthInput(q.z, (v) => setW(() => { q.z = v; })),
+        el('label', { class: 'check', title: 'Round this corner' }, el('input', { type: 'checkbox', checked: q.smooth, disabled: i === 0 || i === w.points.length - 1, on: { change: (e) => setW(() => { q.smooth = e.target.checked; if (q.smooth && !q.r) q.r = 90; }) } }), 'Round'),
+        q.smooth ? lengthInput(q.r, (v) => setW(() => { q.r = v; }), { min: 5 }) : el('span'))),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', on: { click: () => setW(() => { const a = w.points.at(-2), b = w.points.at(-1); w.points.splice(w.points.length - 1, 0, { x: Math.round((a.x + b.x) / 2), z: Math.round((a.z + b.z) / 2), smooth: false, r: 0 }); }) } }, '+ Point'),
+        el('button', { type: 'button', disabled: w.points.length <= 2, on: { click: () => setW(() => { w.points.splice(w.points.length - 2, 1); }) } }, '\u2212 Point'))),
+    el('p', { class: 'small', text: `${res.parts.length} parts: ${res.parts.map((q) => q.name).join(', ')}.` }),
+    ...res.warnings.map((m2) => el('p', { class: 'note', text: m2 })),
+    el('div', { class: 'row' }, el('button', { type: 'button', on: { click: open3D } }, '3D view...')));
 }
 
 function renderSaved() {
@@ -581,7 +774,7 @@ function setProfiles(extra) {
 
 // ---------------- export dialog ----------------
 function laserOptions() {
-  return { units: prefs.laserUnits, faceOutlines: prefs.faceOutlines, profiles, isRound: (it) => !frameOf(it.type, it.options || {}) };
+  return { units: prefs.laserUnits, faceOutlines: prefs.faceOutlines, profiles, devices, isRound: (it) => !frameOf(it.type, it.options || {}) };
 }
 
 function openExport() {
@@ -591,11 +784,12 @@ function openExport() {
   $('json-text').value = '';
   $('export-msg').textContent = '';
   updateLaserWarnings();
+  renderPartsExport();
   d.showModal();
 }
 
 function updateLaserWarnings() {
-  const { warnings, counts } = laserSVG(layout, laserOptions());
+  const { warnings, counts, unverified } = laserSVG(layout, laserOptions());
   const box = $('laser-warnings');
   box.replaceChildren();
   const cutGauges = layout.items.filter((it) => it.kind === 'gauge' && it.profile && profiles.byId[it.profile]).length;
@@ -607,6 +801,179 @@ function updateLaserWarnings() {
       el('ul', {}, warnings.map((w) => el('li', { text: `${GAUGES[w.type]?.title || w.type} (${w.id}): ${w.reason}` }))),
       el('p', { text: 'Pick a cutout for a gauge under Selection to cut its hole.' }));
   }
+  if (unverified.length) {
+    box.append(el('p', { class: 'bad', text: `MEASURE BEFORE CUTTING: ${unverified.length} device${unverified.length === 1 ? ' rests' : 's rest'} on estimated sizes:` }),
+      el('ul', {}, unverified.map((v) => el('li', { text: `${v.name} (${v.id}): ${v.what.join(', ')}` }))));
+  }
+}
+
+// ---- tiles, parts and the assembly guide
+function project() { return buildProject(layout, { profiles, devices, machine: layout.machine }); }
+const unverifiedNote = (proj) => proj.unverified.map((u) => `MEASURE BEFORE CUTTING: ${u.id} ${u.name} (${u.what.join(', ')}) rests on estimates.`);
+
+function renderPartsExport() {
+  const box = $('parts-export');
+  box.replaceChildren();
+  const proj = project();
+  const { sheets } = nestedSVG(proj.parts, layout.machine, { units: prefs.laserUnits });
+  const count = proj.parts.reduce((n, q) => n + (q.qty || 1), 0);
+  const tooBig = proj.parts.filter((q) => !q.fit);
+  box.append(el('p', { class: 'small', text: `${proj.cells.length} tile${proj.cells.length === 1 ? '' : 's'}, ${count} part${count === 1 ? '' : 's'} in all${layout.wall.enabled ? ' (with the glareshield)' : ''}, on ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} of the laser (${MACHINE_PRESETS.find((q) => q.id === layout.machine.preset)?.long || 'custom'}).` }));
+  const unv = proj.warnings.filter((w) => w.kind === 'unverified');
+  const rest = proj.warnings.filter((w) => w.kind !== 'unverified');
+  if (unv.length) box.append(el('div', { class: 'bad' }, el('p', { text: 'MEASURE BEFORE CUTTING:' }), el('ul', {}, unv.map((w) => el('li', { text: w.message })))));
+  if (rest.length) box.append(el('div', { class: 'warn' }, el('p', { text: `${rest.length} warning${rest.length === 1 ? '' : 's'}:` }), el('ul', {}, rest.map((w) => el('li', { text: w.message })))));
+  if (tooBig.length) box.append(el('p', { class: 'bad', text: `Too big for the bed: ${tooBig.map((q) => q.id).join(', ')}. Use Split to fit bed (Laser and tiles).` }));
+  const u = prefs.laserUnits;
+  const one = (part) => download(fileName(`-${part.id}-${u}.svg`), new Blob([partSVG(part, layout.machine, { units: u, warn: unverifiedNote(proj) })], { type: 'image/svg+xml' }));
+  box.append(el('div', { class: 'row' },
+    el('button', { type: 'button', id: 'nested-btn', class: 'primary', on: { click: () => {
+      download(fileName(`-sheets-${u}.svg`), new Blob([nestedSVG(proj.parts, layout.machine, { units: u }).svg], { type: 'image/svg+xml' }));
+      $('export-msg').textContent = `Downloaded the nested sheets (${sheets.length}).`;
+    } } }, 'Download nested sheets SVG'),
+    el('button', { type: 'button', id: 'guide-btn', on: { click: () => {
+      download(fileName('-assembly-guide.svg'), new Blob([assemblyGuideSVG(layout, proj, layout.machine)], { type: 'image/svg+xml' }));
+      $('export-msg').textContent = 'Downloaded the assembly guide.';
+    } } }, 'Download assembly guide SVG'),
+    el('button', { type: 'button', id: 'print-guide-btn', title: 'Opens the guide in a new tab and asks to print it (choose Save as PDF for a PDF)', on: { click: () => printGuide(proj) } }, 'Print guide / PDF...'),
+    el('button', { type: 'button', id: 'all-parts-btn', on: { click: async () => {
+      for (const part of proj.parts) { one(part); await new Promise((r) => setTimeout(r, 350)); }
+      $('export-msg').textContent = `Downloaded ${proj.parts.length} part files (your browser may ask to allow several downloads).`;
+    } } }, `Download each part (${proj.parts.length})`)));
+  box.append(el('details', {}, el('summary', { text: 'Parts one by one' }),
+    el('ul', { class: 'parts-list' }, proj.parts.map((q) => el('li', {},
+      el('span', { text: `${q.id} ${q.name}${q.qty > 1 ? ` x${q.qty}` : ''}, ${Math.round(q.size.w)} x ${Math.round(q.size.h)} mm${q.fit ? '' : ' (TOO BIG)'}` }),
+      el('button', { type: 'button', on: { click: () => one(q) } }, 'SVG'))))));
+}
+
+function printGuide(proj) {
+  const svg = assemblyGuideSVG(layout, proj, layout.machine);
+  const win = window.open('', '_blank');
+  if (!win) { $('export-msg').textContent = 'Your browser blocked the new tab: use Download assembly guide SVG and print that.'; return; }
+  win.document.write(`<!doctype html><title>${(layout.name || 'Panel').replace(/</g, '')}: assembly guide</title><style>@page{size:letter;margin:0.4in}body{margin:0}svg{width:100%;height:auto}</style>${svg.replace(/^<\?xml[^>]*>/, '')}<script>onload=()=>print()<\/script>`);
+  win.document.close();
+}
+
+// ---- Measure it: your own device profile
+let measureBase = null;
+function openMeasure(from = null) {
+  const d = $('measure-dialog');
+  const f = d.querySelector('form');
+  f.reset();
+  measureBase = from;
+  const set = (n, v) => { if (f.elements[n] && v !== undefined && v !== null) f.elements[n].value = v; };
+  if (from) {
+    set('name', `${from.name} (measured)`);
+    set('kind', from.kind);
+    if (from.kind === 'slide-in') { set('width', from.keepout?.w); set('height', from.keepout?.h); set('slotWidth', from.slot.width); set('slotDepth', from.slot.depth); }
+    else {
+      set('width', from.outline.w); set('height', from.outline.h); set('radius', from.outline.r);
+      set('holeDiameter', from.holes?.d); set('holes', (from.holes?.positions || []).map(([x, y]) => `${x}, ${y}`).join('\n'));
+      const mount = Object.keys(from.mounts || {})[0] || 'front';
+      set('mount', mount);
+      set('openings', (from.mounts?.[mount]?.openings || []).map((o) => (o.shape === 'circle' ? `circle ${o.cx} ${o.cy} ${o.d}` : `rect ${o.x} ${o.y} ${o.w} ${o.h}`) + (o.label ? ` ${o.label}` : '')).join('\n'));
+    }
+    set('keepDepth', from.keepout?.depth);
+  }
+  set('when', new Date().toISOString().slice(0, 10));
+  $('measure-msg').textContent = from ? 'Started from the current numbers: replace each one with your own measurement.' : '';
+  measureKind();
+  measurePreview();
+  d.showModal();
+}
+
+function readMeasureForm() {
+  const f = $('measure-dialog').querySelector('form');
+  const v = (n) => f.elements[n].value.trim();
+  const nums = (line) => line.split(/[\s,]+/).filter(Boolean);
+  const holes = v('holes').split('\n').map(nums).filter((a) => a.length >= 2).map(([x, y]) => [Number(x), Number(y)]);
+  const openings = v('openings').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [shape, ...r] = l.split(/[\s,]+/);
+    if (shape === 'circle') return { shape: 'circle', cx: r[0], cy: r[1], d: r[2], label: r.slice(3).join(' ') };
+    return { shape: 'rect', x: r[0], y: r[1], w: r[2], h: r[3], label: r.slice(4).join(' ') };
+  });
+  return profileFromForm({ name: v('name'), kind: v('kind'), width: v('width'), height: v('height'), radius: v('radius'), holeDiameter: v('holeDiameter'), holes, openings,
+    mount: v('mount'), slotWidth: v('slotWidth'), slotDepth: v('slotDepth'), keepDepth: v('keepDepth'), who: v('who'), when: v('when'), screw: v('screw') });
+}
+
+function measureKind() {
+  const slide = $('measure-dialog').querySelector('[name=kind]').value === 'slide-in';
+  document.querySelectorAll('#measure-dialog .only-face').forEach((e) => { e.hidden = slide; });
+  document.querySelectorAll('#measure-dialog .only-slide').forEach((e) => { e.hidden = !slide; });
+}
+
+function measurePreview() {
+  const c = $('measure-preview'), ctx = c.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, c.width, c.height);
+  const p = readMeasureForm();
+  const bad = p.outline.w > 0 && p.outline.h > 0 ? null : 'Type the overall width and height.';
+  const probs = bad ? [bad] : deviceProblems(p);
+  $('measure-problems').textContent = probs.join(' ');
+  if (bad) return;
+  const { w, h } = deviceSize(p);
+  const k = Math.min((c.width - 20) / w, (c.height - 20) / h);
+  ctx.save(); ctx.translate((c.width - w * k) / 2, (c.height - h * k) / 2);
+  const it = { x: 0, y: 0, w, h, rot: 0, mount: defaultMount(p) };
+  drawDevice(ctx, it, p, k, { cutLines: true });
+  ctx.restore();
+}
+
+function saveMeasured() {
+  const p = readMeasureForm();
+  const probs = deviceProblems(p);
+  if (probs.length) { $('measure-msg').textContent = `Not saved: ${probs.join('; ')}.`; return; }
+  const stored = ls.get(LS_DEVICES) || [];
+  const i = stored.findIndex((q) => q.id === p.id);
+  if (i >= 0) stored[i] = p; else stored.push(p);
+  ls.set(LS_DEVICES, stored);
+  setDevices(fileDevices.concat(stored));
+  $('measure-msg').textContent = `Saved "${p.name}" in this browser. It is in Your hardware now. Download my-panels.json to keep it in the repository.`;
+  status(`Saved your measured device "${p.name}".`);
+}
+
+function myPanelsJSON() {
+  const stored = ls.get(LS_DEVICES) || [];
+  const merged = [...fileDevices.filter((q) => !stored.some((s2) => s2.id === q.id)), ...stored];
+  return JSON.stringify({ about: MY_PANELS_ABOUT, profiles: (fileProfilesRaw?.profiles || []), devices: merged }, null, 2) + '\n';
+}
+const MY_PANELS_ABOUT = 'Measured profiles for your own hardware. Real measurements only, never guesses. "profiles" = round or rectangular instrument cutouts (app/profiles.js); "devices" = whole devices (app/hardware.js) as made by the Measure it form. See README, "Your own profiles".';
+let fileProfilesRaw = null;
+
+async function importMeasured(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+    const list = Array.isArray(obj) ? obj : obj.devices;
+    if (!Array.isArray(list)) throw new Error('expected a "devices" list');
+    const stored = ls.get(LS_DEVICES) || [];
+    for (const q of list) { const i = stored.findIndex((s2) => s2.id === q.id); if (i >= 0) stored[i] = q; else stored.push(q); }
+    ls.set(LS_DEVICES, stored);
+    setDevices(fileDevices.concat(stored));
+    $('measure-msg').textContent = `Imported ${list.length} device${list.length === 1 ? '' : 's'}${devices.problems.length ? `; skipped: ${devices.problems.join(' | ')}` : ''}.`;
+  } catch (err) { $('measure-msg').textContent = `Could not read it: ${err.message}`; }
+}
+
+function setDevices(extra) {
+  devices = buildDevices(extra);
+  renderPalette();
+  changed();
+}
+
+// ---- 3D view (three.js loads only now)
+let preview = null;
+async function open3D() {
+  const d = $('view3d-dialog');
+  d.showModal();
+  $('view3d-msg').textContent = 'Loading 3D...';
+  try {
+    const { openPreview } = await import('./preview3d.js');
+    preview?.dispose();
+    preview = await openPreview($('view3d'), layout, { profiles, devices, state: gaugeState });
+    $('view3d-msg').textContent = 'Drag to turn, scroll to zoom. Grey boxes: room the device bodies need behind the panel.';
+  } catch (err) { $('view3d-msg').textContent = `Could not show 3D: ${err.message}`; }
 }
 
 async function copyJSON() {
@@ -631,12 +998,42 @@ function importLayoutText(text, source) {
 }
 
 // ---------------- palette ----------------
+const PALETTE_STATUS = { measured: 'measured', published: 'maker\'s template', estimate: 'measure first' };
+function renderHardware(list, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = devices.list.filter((p) => words.every((w) => `${p.name} hardware device ${p.kind}`.toLowerCase().includes(w)));
+  if (!hits.length && words.length) return 0;
+  list.append(el('h2', { text: 'Your hardware' }));
+  for (const p of hits) {
+    const st = statusOf(p, defaultMount(p));
+    const c = el('canvas', { width: 96, height: 68, 'aria-hidden': 'true' });
+    const ctx = c.getContext('2d');
+    const { w, h } = deviceSize(p);
+    const k = Math.min(94 / w, 64 / h);
+    ctx.save(); ctx.translate((96 - w * k) / 2, (68 - h * k) / 2);
+    drawDevice(ctx, { x: 0, y: 0, w, h, rot: 0, mount: defaultMount(p) }, p, k, {});
+    ctx.restore();
+    const btn = el('button', { type: 'button', class: 'gauge-item device-item', draggable: 'true', 'data-device': p.id, title: `${p.name}: ${MOUNT_LABEL[defaultMount(p)]}. ${STATUS_TEXT[st]}.` },
+      c, el('span', {}, p.name, el('br'), el('small', { class: st, text: PALETTE_STATUS[st] })));
+    btn.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-avioweave-device', p.id);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+    btn.addEventListener('click', () => addDevice(p.id));
+    list.append(btn);
+  }
+  list.append(el('div', { class: 'row' }, el('button', { type: 'button', id: 'measure-btn', title: 'Enter the sizes of a device you measured', on: { click: () => openMeasure() } }, 'Measure it...')));
+  if (devices.problems.length) list.append(el('p', { class: 'note', text: `Skipped devices: ${devices.problems.join(' | ')}` }));
+  return hits.length;
+}
+
 function renderPalette() {
   const list = $('gauge-list');
   list.replaceChildren();
   const q = $('search').value;
+  const hw = renderHardware(list, q);
   const items = searchGauges(q);
-  if (!items.length) { list.append(el('p', { class: 'small', text: `No gauge matches "${q}".` })); return; }
+  if (!items.length) { if (!hw) list.append(el('p', { class: 'small', text: `Nothing matches "${q}".` })); return; }
   let cat = null;
   const st = { ...DEFAULT_STATE, ...levelState(0.55, Object.values(GAUGES)) };
   for (const g of items) {
@@ -679,7 +1076,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (k === 'Escape') { if (tool !== 'select') setTool('select'); else app.select([]); status(''); return; }
-  if (k === 'r' || k === 'R') { if (selection.size) edit(() => selected().forEach((it) => rotateItem(it, e.shiftKey ? 3 : 1))); return; }
+  if (k === 'r' || k === 'R') { if (selection.size) edit(() => selected().filter(turnable).forEach((it) => rotateItem(it, e.shiftKey ? 3 : 1))); return; }
   const tools = { v: 'select', t: 'text', l: 'line', b: 'rect' };
   if (tools[k.toLowerCase()]) setTool(tools[k.toLowerCase()]);
 });
@@ -739,11 +1136,17 @@ function setDemo(on) {
 
 // ---------------- wiring ----------------
 function wire() {
-  for (const v of VEHICLES) $('preset-select').append(el('option', { value: v.id, title: v.about }, v.name));
+  $('preset-select').append(el('optgroup', { label: 'Vehicles' }, VEHICLES.map((v) => el('option', { value: v.id, title: v.about }, v.name))),
+    el('optgroup', { label: 'Built from your hardware' }, SAMPLES.map((q) => el('option', { value: `sample:${q.id}`, title: q.about }, q.name))));
   $('preset-select').addEventListener('change', (e) => {
     const id = e.target.value;
     e.target.value = '';
     if (!id) return;
+    if (id.startsWith('sample:')) {
+      const q = SAMPLES.find((x) => `sample:${x.id}` === id);
+      replaceLayout(q.build({ devices, profiles }), { message: `${q.name}: ${q.about} (Ctrl+Z goes back.)` });
+      return;
+    }
     const v = VEHICLES.find((x) => x.id === id);
     replaceLayout(vehicleLayout(id), { message: `${v.name}: ${v.about} (Ctrl+Z goes back to your previous panel.)` });
   });
@@ -768,17 +1171,25 @@ function wire() {
     document.querySelectorAll('[data-laser-units]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
   $('face-outlines').addEventListener('change', (e) => { prefs.faceOutlines = e.target.checked; savePrefs(); updateLaserWarnings(); });
+  document.querySelectorAll('[data-laser-units]').forEach((b) => b.addEventListener('click', renderPartsExport));
+  $('view3d-btn').addEventListener('click', open3D);
+  $('view3d-dialog').addEventListener('close', () => { preview?.dispose(); preview = null; });
+  const mf = $('measure-dialog').querySelector('form');
+  mf.addEventListener('input', () => { measureKind(); measurePreview(); });
+  mf.addEventListener('submit', (e) => { e.preventDefault(); saveMeasured(); });
+  $('measure-download').addEventListener('click', () => { download('my-panels.json', new Blob([myPanelsJSON()], { type: 'application/json' })); $('measure-msg').textContent = 'Downloaded my-panels.json: put it in the profiles folder to keep your devices with the site.'; });
+  $('measure-import').addEventListener('change', (e) => importMeasured(e.target));
   $('laser-btn').addEventListener('click', () => {
     const { svg, warnings } = laserSVG(layout, laserOptions());
     download(fileName(`-laser-${prefs.laserUnits}.svg`), new Blob([svg], { type: 'image/svg+xml' }));
     $('export-msg').textContent = `Downloaded the laser SVG (${prefs.laserUnits})${warnings.length ? `; ${warnings.length} gauge(s) without a cutout` : ''}.`;
   });
   $('png-btn').addEventListener('click', async () => {
-    download(fileName('.png'), await panelPNG(layout, { state: gaugeState, profiles }));
+    download(fileName('.png'), await panelPNG(layout, { state: gaugeState, profiles, devices }));
     $('export-msg').textContent = 'Downloaded the PNG picture.';
   });
   $('picture-svg-btn').addEventListener('click', () => {
-    download(fileName('-picture.svg'), new Blob([panelSVG(layout, { state: gaugeState })], { type: 'image/svg+xml' }));
+    download(fileName('-picture.svg'), new Blob([panelSVG(layout, { state: gaugeState, devices })], { type: 'image/svg+xml' }));
     $('export-msg').textContent = 'Downloaded the picture SVG.';
   });
   $('json-btn').addEventListener('click', () => {
@@ -821,9 +1232,16 @@ async function start() {
   } catch (err) {
     status(`Saving is unavailable in this browser: ${err.message}. Export JSON keeps your work.`);
   }
+  setDevices(ls.get(LS_DEVICES) || []);
   try {
     const res = await fetch('profiles/my-panels.json', { cache: 'no-cache' });
-    if (res.ok) { fileProfiles = (await res.json()).profiles || []; setProfiles(fileProfiles.concat(ls.get(LS_PROFILES) || [])); }
+    if (res.ok) {
+      fileProfilesRaw = await res.json();
+      fileProfiles = fileProfilesRaw.profiles || [];
+      fileDevices = fileProfilesRaw.devices || [];
+      setProfiles(fileProfiles.concat(ls.get(LS_PROFILES) || []));
+      setDevices(fileDevices.concat(ls.get(LS_DEVICES) || []));
+    }
   } catch { /* file:// or offline: the standard profiles still work */ }
 }
 
@@ -831,6 +1249,7 @@ window.designer = {
   version: VERSION,
   get layout() { return layout; }, set layout(v) { layout = v; changed(); },
   get selection() { return selection; }, get store() { return store; }, get savedId() { return savedId; },
-  get profiles() { return profiles; }, get state() { return gaugeState; }, controlsOf: (t, o) => controlsOf(t, o), view, history, laser: () => laserSVG(layout, laserOptions()), refreshSaved,
+  get profiles() { return profiles; }, get devices() { return devices; }, get overlay() { return overlay; }, project, addDevice, splitToFit, open3D, get preview() { return preview; },
+  get state() { return gaugeState; }, controlsOf: (t, o) => controlsOf(t, o), view, history, laser: () => laserSVG(layout, laserOptions()), refreshSaved,
   ready: start(),
 };

@@ -13,13 +13,22 @@
 //   { id, kind: 'text',  x, y, w, h, rot, text, size, align, font }   size = letter height in mm
 //   { id, kind: 'line',  x1, y1, x2, y2, width }                      width in mm
 //   { id, kind: 'rect',  x, y, w, h, rot, width, radius, layer }      layer = 'engrave' | 'cut'
+//   { id, kind: 'device', device, mount, x, y, w, h, rot }            a physical device ("Your hardware", hardware.js)
 // profile = the id of a physical cutout profile (see profiles.js), or null for a screen-only gauge.
+// Version 2 (designer 0.3.0) adds devices and three project settings (version 1 files still load):
+//   machine: the laser and material (machine.js)     tiling: { joint, seamsX, seamsY, fit } (tiling.js)
+//   wall:    the glareshield (wall.js)
 
 import { MM_PER_IN } from './units.js';
+import { defaultMachine } from './machine.js';
+import { defaultWall } from './wall.js';
+import { DEVICE_PROFILES, deviceSize, defaultMount } from './hardware.js';
 
 export const FORMAT = 'avioweave-cockpit-layout';
-export const VERSION = 1;
-export const KINDS = ['gauge', 'text', 'line', 'rect'];
+export const VERSION = 2;
+export const KINDS = ['gauge', 'text', 'line', 'rect', 'device'];
+export const JOINT_IDS = ['backer', 'puzzle', 'bowtie', 'finger'];
+export const defaultTiling = () => ({ joint: 'backer', seamsX: [], seamsY: [], fit: 0 });
 export const ROTATIONS = [0, 90, 180, 270];
 
 export class LayoutError extends Error {
@@ -34,7 +43,10 @@ export function createLayout(over = {}) {
     units: 'in',
     panel: { width: 12 * MM_PER_IN, height: 7 * MM_PER_IN, radius: 0, color: '#20252b', ...(over.panel || {}) },
     grid: { pitch: 0.25 * MM_PER_IN, show: true, snap: true, ...(over.grid || {}) },
-    ...withoutKeys(over, ['panel', 'grid', 'items']),
+    machine: { ...defaultMachine(), ...(over.machine || {}) },
+    tiling: { ...defaultTiling(), ...(over.tiling || {}) },
+    wall: over.wall ? clone(over.wall) : defaultWall(over.panel?.width ?? 12 * MM_PER_IN),
+    ...withoutKeys(over, ['panel', 'grid', 'items', 'machine', 'tiling', 'wall']),
     items: (over.items || []).map((it) => ({ ...it })),
   };
 }
@@ -150,6 +162,11 @@ export function makeItem(layout, kind, props = {}) {
   }
   if (kind === 'line') return { ...base, x1: 0, y1: 0, x2: 25.4, y2: 0, width: 0.5, ...props };
   if (kind === 'rect') return { ...base, x: 0, y: 0, w: 25.4, h: 12.7, rot: 0, width: 0.5, radius: 0, layer: 'engrave', ...props };
+  if (kind === 'device') {
+    const p = DEVICE_PROFILES.find((d) => d.id === (props.device || 'instrument-display')) || DEVICE_PROFILES[0];
+    const size = deviceSize(p);
+    return { ...base, device: p.id, mount: defaultMount(p), x: 0, y: 0, w: size.w, h: size.h, rot: 0, ...props };
+  }
   throw new LayoutError(`unknown item kind "${kind}"`);
 }
 
@@ -169,6 +186,9 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
     units: obj.units === 'mm' ? 'mm' : 'in',
     panel: obj.panel || {},
     grid: obj.grid || {},
+    tiling: obj.tiling || {},
+    wall: obj.wall && typeof obj.wall === 'object' ? obj.wall : undefined,
+    machine: obj.machine || {},
   });
   for (const k of ['width', 'height']) {
     if (!finite(out.panel[k]) || out.panel[k] < 10 || out.panel[k] > 3000) throw new LayoutError(`Panel ${k} must be between 10 mm and 3 m.`);
@@ -177,6 +197,20 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
   if (!finite(out.grid.pitch) || out.grid.pitch < 0.5) out.grid.pitch = 0.25 * MM_PER_IN;
   out.grid.show = out.grid.show !== false;
   out.grid.snap = out.grid.snap !== false;
+  const dm = defaultMachine();
+  for (const k of ['materialW', 'materialH', 'cutW', 'cutH', 'margin', 'thickness', 'kerf', 'web']) if (!finite(out.machine[k]) || out.machine[k] < 0) out.machine[k] = dm[k];
+  out.machine.passthrough = !!out.machine.passthrough;
+  if (!JOINT_IDS.includes(out.tiling.joint)) out.tiling.joint = 'backer';
+  for (const k of ['seamsX', 'seamsY']) out.tiling[k] = Array.isArray(out.tiling[k]) ? out.tiling[k].filter(finite) : [];
+  if (!finite(out.tiling.fit) || out.tiling.fit < 0) out.tiling.fit = 0;
+  const dw = defaultWall(out.panel.width);
+  out.wall = { ...dw, ...out.wall, led: { ...dw.led, ...(out.wall.led || {}) } };
+  if (!Array.isArray(out.wall.points) || out.wall.points.length < 2 || !out.wall.points.every((p) => p && finite(p.x) && finite(p.z))) out.wall.points = dw.points;
+  out.wall.points = out.wall.points.map((p) => ({ x: p.x, z: p.z, smooth: !!p.smooth, r: finite(p.r) && p.r >= 0 ? p.r : 0 }));
+  for (const k of ['height', 'depth']) if (!finite(out.wall[k]) || out.wall[k] <= 0) out.wall[k] = dw[k];
+  out.wall.enabled = !!out.wall.enabled;
+  if (!['kerf', 'ribs'].includes(out.wall.curve)) out.wall.curve = 'kerf';
+  if (!['finger', 'tabs'].includes(out.wall.corner)) out.wall.corner = 'tabs';
   if (!Array.isArray(obj.items)) obj.items = [];
   const seen = new Set();
   obj.items.forEach((raw, i) => {
@@ -208,6 +242,10 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
       if (!['left', 'center', 'right'].includes(it.align)) it.align = 'center';
     }
     if (it.kind === 'rect' && !['engrave', 'cut'].includes(it.layer)) it.layer = 'engrave';
+    if (it.kind === 'device') {
+      if (typeof it.device !== 'string' || !it.device) throw new LayoutError(`${where}: a device needs a device id.`);
+      if (!['front', 'behind', 'slide'].includes(it.mount)) it.mount = 'front';
+    }
     out.items.push(it);
   });
   return out;

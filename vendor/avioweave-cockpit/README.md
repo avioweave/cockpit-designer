@@ -1,5 +1,7 @@
 # AvioWeave Cockpit
 
+![AvioWeave Cockpit: from browser to cockpit](docs/social-preview-640.jpg)
+
 AvioWeave Cockpit. Part of the AvioWeave family of browser-based flight simulator peripherals. AvioWeave is a
 collection of open-source libraries that connects physical flight simulator hardware to web browsers, enabling
 cross-platform cockpit integration without manufacturer-specific desktop software.
@@ -12,7 +14,7 @@ JavaScript modules, no dependencies, no build step, and every gauge can be impor
 
 **Live demo:** https://lewismoten.github.io/avioweave-cockpit/ (any current browser; nothing to install)
 
-> Status: 0.2.0. 29 gauges (round instruments, radios, engine and electrical gauges, switches, an autopilot panel,
+> Status: 0.2.1. 29 gauges (round instruments, radios, engine and electrical gauges, switches, an autopilot panel,
 > a glass flight display and a moving map), seven ready-made layouts, a demo with a pretend flight and a 3D
 > airplane. Tested with unit tests and a headless browser test (see Tests). It draws pictures of instruments for
 > games and simulators; it is **not** for real navigation.
@@ -55,6 +57,12 @@ does. On the page you can:
   A hint beside the 3D view tells you when they are apart.
 - **Set rudder trim**: in the climb the ball slides right (the left-turning tendency, below). Move the Rudder trim
   slider (or the trim gauge's knob) to the right until the ball centers.
+- **Take the elevator trim**: the pretend pilot trims the elevator for each phase of flight ("trim: autopilot"
+  beside the rudder trim slider). Turn the trim gauge's elevator knob and the trim is yours ("trim: you"): nobody
+  moves it again until you pick another preset or change the layout (swapping two gauges or resizing keeps it).
+  The **gear handle** (add the Landing gear gauge) works the same way ("gear: you"): the pretend pilot raises the
+  gear once in the climb and lowers it once on approach, and never touches a handle you moved. On the ground a squat
+  switch keeps the wheels down. The 3D Needle has retractable gear and follows the same gear state.
 - **Click a gauge** to read what it shows, why a pilot cares and how to read it, with its live numbers.
 - **Drag a gauge onto another** to swap them (mouse, pen or finger); change *Columns* and *Rows*; *Add gauge* /
   *Remove selected*; **Size and JSON** sets an exact size or edits the config (a mistake shows a plain message and
@@ -69,7 +77,7 @@ The package name is **`@lewismoten/avioweave-cockpit`**. It is plain ES modules 
 also copy the `src/` folder into your project, or install straight from GitHub (it is not on the npm registry):
 
 ```sh
-npm install github:lewismoten/avioweave-cockpit#v0.2.0
+npm install github:lewismoten/avioweave-cockpit#v0.2.1
 ```
 
 ```js
@@ -413,8 +421,9 @@ All arc numbers are made up for a generic trainer; set your own (`arcs`, `lines`
 - **`annunciator`**: warning (red) and caution (yellow) lights that come on by themselves: OIL PRESS, LOW VOLTS,
   LOW VAC, PITOT HT (off), L FUEL, R FUEL, AP, STARTER. No power, no lights; **TEST** lights them all. Each light is
   data: `options.lights = [{ label, field, below | above | equals, color }]`.
-- **`gear-lights`**: three green = gear down and locked; red = in transit; the handle (with the little wheel on its
-  end) toggles `gearHandle`. For airplanes with retractable gear.
+- **`gear-lights`**: three green = gear down and locked; red = in transit; all dark = gear up; the handle (with the
+  little wheel on its end) toggles `gearHandle`. For airplanes with retractable gear. (0.2.1: unlit lamps are drawn
+  as dark gray lenses; before they were a dim green that could read as "green" with the wheels up.)
 - **`switches`**: MASTER, AVIONICS 1 and 2, BEACON, NAV, STROBE, TAXI, LAND, FUEL PUMP, PITOT HEAT. Each is a
   control that flips its field between 0 and 1; `options.switches = [{ field, label }]` makes your own row.
 - **`magnetos`**: the ignition key, OFF / R / L / BOTH / START (`magnetos` 0 to 4). Two independent magnetos
@@ -549,7 +558,8 @@ Ordinary config objects in `src/presets.js`; copy one and change it.
   speed beside the heading indicator), plus the magnetic compass, clock, VOR, suction, ammeter, tachometer, oil,
   fuel, the ignition key and the switch row.
 - **`glass-trainer`**: the same airplane modernized: PFD, MFD with the engine strip, standby airspeed, attitude
-  and altimeter, the magnetic compass, and the autopilot.
+  and altimeter, the magnetic compass, and the autopilot; along the bottom the switch row, the trim knobs and the
+  key (0.2.1: a fifth row, 8:5, so it fills a typical laptop window).
 - `six-pack`, `trainer`, `compact`, `single`, `wide` (from 0.1.0, unchanged).
 
 ### Color arcs
@@ -663,9 +673,12 @@ texture inside a 3D cockpit) without `mount()`.
 ## The 3D view in the demo
 
 The demo shows **Needle**, the low-wing trainer from [AvioWeave Hangar](https://github.com/lewismoten/avioweave-hangar)
-v0.6.2, flying the pretend flight: position, height, heading, pitch, bank, the nose yawed by the left-turning
-tendency, propeller, flaps, gear, elevator trim and lights (beacon, nav, strobe, taxi, landing, from the switch row)
-all come from the same state as the gauges. The ground has the MFD map's lake, rivers and towns. It is realistic by
+v0.6.5, flying the pretend flight: position, height, heading, pitch, bank, the nose yawed by the left-turning
+tendency, propeller, flaps, gear and elevator trim all come from the same state as the gauges. Each switch on the
+switch row has its own effect on the model (`demo/model-state.js`): **AVIONICS 1** powers the hangar's avionics bus 1
+(upper radio stack), **AVIONICS 2** bus 2 (lower stack and the autopilot's amber mode strip), and **BEACON**, **NAV**,
+**STROBE**, **TAXI** and **LAND** their own lights; nothing electrical works with **MASTER** off. The hangar has no
+separate "autopilot engaged" input yet, so the autopilot strip follows bus 2, not the AP key. The ground has the MFD map's lake, rivers and towns. It is realistic by
 default (the hangar's "sim" mode) and nothing is drawn over the view; the hints sit beside it.
 
 The library never imports three.js or the hangar: `demo/scene3d.js` is loaded with a dynamic `import()` only when
@@ -682,6 +695,7 @@ demo/
   main.js             wires the demo: presets, layout controls, dialog, knobs -> flight, hints, 3D on demand
   sim.js              the pretend flight (checklist events, autopilot, compass/gyro, left-turning tendency)
   scene3d.js          the 3D view (three.js + vendored hangar), loaded only when shown
+  model-state.js      cockpit state -> the 3D model's state (switches, buses, lights)
   drag.js             drag a gauge onto another to swap; click to select (knobs are left to the cockpit)
   explain.js          the "click a gauge" card
   style.css
@@ -742,7 +756,7 @@ the deviation card, the airport, the waypoints and the map are made up.
     engine start: check the compass against a known heading and note the card's correction; set the heading
     indicator to the compass before taxiing; recheck before takeoff).
   - **Chapter 6**: trend indicators on electronic flight displays.
-- **AvioWeave Hangar** v0.6.2 (MIT, same author and family): the 3D airplane in the demo.
+- **AvioWeave Hangar** v0.6.5 (MIT, same author and family): the 3D airplane in the demo.
 - **three.js** r170 (MIT): the demo's 3D rendering.
 - Textbook physics: turn rate = g × tan(bank) / speed; a 3 degree glide path is about 318 feet per nautical mile.
 
@@ -768,6 +782,11 @@ readings) for checking by eye that no needle hides a label.
 
 ## Changes
 
+- **0.2.1**: hangar v0.6.5 vendored (split avionics buses: each AVIONICS switch drives its own bus on the 3D model;
+  lights follow their switches and the master); glass trainer gets a fifth row (switch row, trim, key) and fills the
+  window; a person who turns the elevator trim knob keeps the trim ("trim: you") until the preset or layout changes,
+  and the same for the gear handle ("gear: you"); unlit gear lamps are dark gray instead of dim green; the demo's
+  squat switch keeps the wheels down on the ground.
 - **0.2.0**: 18 new gauges (magnetic compass with deviation card, HSI, VOR/CDI, ADF, ammeter/voltmeter, suction,
   EGT/CHT, manifold pressure, fuel flow, trim, annunciator, gear lights, autopilot, switch row, magnetos, PFD, MFD,
   engine strip); knobs and buttons (`controls`, `frame`, `cockpit.on('control')`); heading indicator drift and

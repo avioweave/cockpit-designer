@@ -2,12 +2,14 @@
 // selection handles and snap guides, and turns pointer gestures into edits. The page (main.js) owns the layout,
 // the selection and undo; this file calls back into it.
 //
-// Nothing but selection handles and guide lines is drawn over the panel: words go in the side panes.
+// Nothing but selection handles, guide lines, tile seams and red web warnings is drawn over the panel: words go in
+// the side panes.
 
 import { bbox, unionBox, moveItem, setBox, hitTest, itemsInRect, center } from './model.js';
 import { snapMove, snapValue } from './snap.js';
 import { physicalGeometry } from './profiles.js';
 import { drawGauge, aspectOf, controlAt } from './catalog.js';
+import { drawDevice } from './hardware-draw.js';
 
 const HANDLE = 9;           // handle size, CSS px
 const SNAP_PX = 7;          // how close (CSS px) counts as aiming at a snap line
@@ -34,6 +36,8 @@ export class PanelView {
     canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
     canvas.addEventListener('drop', (e) => {
       e.preventDefault();
+      const device = e.dataTransfer.getData('application/x-avioweave-device');
+      if (device) { this.app.dropDevice(device, ...this.toPanel(e)); return; }
       const type = e.dataTransfer.getData('application/x-avioweave-gauge') || e.dataTransfer.getData('text/plain');
       if (type) this.app.dropGauge(type, ...this.toPanel(e));
     });
@@ -79,7 +83,8 @@ export class PanelView {
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     ctx.save();
     ctx.translate(this.ox, this.oy);
-    drawPanel(ctx, L, s, { state: this.app.state(), profiles: this.app.profiles(), grid: true, cutLines: this.app.options().cutLines });
+    drawPanel(ctx, L, s, { state: this.app.state(), profiles: this.app.profiles(), devices: this.app.devices?.(), grid: true, cutLines: this.app.options().cutLines });
+    this.drawOverlay(ctx, L, s);
     this.drawSelection(ctx, L, s);
     this.drawGuides(ctx, s);
     if (this.marquee) {
@@ -102,6 +107,14 @@ export class PanelView {
     const sel = L.items.filter((it) => this.app.selection.has(it.id));
     if (!sel.length) return;
     ctx.save();
+    // a selected device shows the room its body needs behind the panel
+    for (const it of sel) {
+      const k = it.kind === 'device' && this.app.keepoutOf?.(it);
+      if (!k) continue;
+      ctx.fillStyle = 'rgba(150,170,200,0.10)'; ctx.strokeStyle = 'rgba(170,190,220,0.7)'; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.fillRect(k.x * s, k.y * s, k.w * s, k.h * s); ctx.strokeRect(k.x * s + 0.5, k.y * s + 0.5, k.w * s, k.h * s);
+      ctx.setLineDash([]);
+    }
     ctx.strokeStyle = '#5aaaff'; ctx.lineWidth = 1.5;
     for (const it of sel) {
       if (it.kind === 'line') continue;
@@ -120,6 +133,57 @@ export class PanelView {
       ctx.strokeRect(h.x - HANDLE / 2 + 0.5, h.y - HANDLE / 2 + 0.5, HANDLE - 1, HANDLE - 1);
     }
     ctx.restore();
+  }
+
+  // Tile seams (blue dashes, drag to move) and minimum-web warnings (red lines between the spots too close).
+  drawOverlay(ctx, L, s) {
+    const o = this.app.overlay?.();
+    if (!o) return;
+    ctx.save();
+    if (o.showTiles) {
+      ctx.lineWidth = 1.5;
+      for (const [axis, list] of [['x', L.tiling.seamsX], ['y', L.tiling.seamsY]]) {
+        list.forEach((v, i) => {
+          const hot = this.drag?.kind === 'seam' && this.drag.axis === axis && this.drag.i === i;
+          ctx.strokeStyle = hot ? '#9fd0ff' : '#4ea1ff'; ctx.setLineDash([8, 5]);
+          ctx.beginPath();
+          if (axis === 'x') { ctx.moveTo(v * s + 0.5, -10); ctx.lineTo(v * s + 0.5, L.panel.height * s + 10); }
+          else { ctx.moveTo(-10, v * s + 0.5); ctx.lineTo(L.panel.width * s + 10, v * s + 0.5); }
+          ctx.stroke();
+          ctx.setLineDash([]); ctx.fillStyle = ctx.strokeStyle;          // a grip at each end of the seam
+          const [gx, gy] = axis === 'x' ? [v * s, -14] : [-14, v * s];
+          ctx.beginPath(); ctx.arc(gx, gy, 5, 0, 2 * Math.PI); ctx.fill();
+          const [hx, hy] = axis === 'x' ? [v * s, L.panel.height * s + 14] : [L.panel.width * s + 14, v * s];
+          ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 2 * Math.PI); ctx.fill();
+        });
+      }
+    }
+    ctx.strokeStyle = '#ff3030'; ctx.fillStyle = '#ff3030'; ctx.lineWidth = 2; ctx.setLineDash([]);
+    for (const w of o.warnings) {
+      if (!w.line) continue;
+      const [x1, y1, x2, y2] = w.line;
+      if (w.kind === 'overlap') { ctx.fillStyle = 'rgba(255,48,48,0.25)'; ctx.fillRect(x1 * s, y1 * s, (x2 - x1) * s, (y2 - y1) * s); ctx.fillStyle = '#ff3030'; continue; }
+      ctx.beginPath(); ctx.moveTo(x1 * s, y1 * s); ctx.lineTo(x2 * s, y2 * s); ctx.stroke();
+      for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x * s, y * s, 3, 0, 2 * Math.PI); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+
+  // The seam under a panel point (CSS px tolerance), or null: { axis, i }
+  seamAt(x, y) {
+    const o = this.app.overlay?.();
+    if (!o?.showTiles) return null;
+    const L = this.app.layout(), tol = 6 / this.scale;
+    for (const [axis, list] of [['x', L.tiling.seamsX], ['y', L.tiling.seamsY]]) {
+      for (let i = 0; i < list.length; i++) {
+        const v = list[i], along = axis === 'x' ? y : x, across = axis === 'x' ? x : y, max = axis === 'x' ? L.panel.height : L.panel.width;
+        if (Math.abs(across - v) <= tol && along >= -20 / this.scale && along <= max + 20 / this.scale) {
+          // only grab a seam inside the panel where no item is under the pointer (items win), or at its grips
+          if (along < 0 || along > max || !hitTest(L, x, y, 0)) return { axis, i };
+        }
+      }
+    }
+    return null;
   }
 
   drawGuides(ctx, s) {
@@ -158,6 +222,7 @@ export class PanelView {
     const it = sel[0], s = this.scale;
     if (it.kind === 'line') return [{ id: 'p1', x: it.x1 * s, y: it.y1 * s }, { id: 'p2', x: it.x2 * s, y: it.y2 * s }];
     if (it.kind === 'gauge' && it.profile) return [];           // a physical gauge's size comes from its profile
+    if (it.kind === 'device') return [];                         // a device is its real size
     const b = bbox(it), x0 = b.x * s - 2, y0 = b.y * s - 2, x1 = (b.x + b.w) * s + 2, y1 = (b.y + b.h) * s + 2;
     const xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
     const all = [
@@ -183,6 +248,8 @@ export class PanelView {
     // Demo run: a click on a knob, button or switch works it instead of selecting (see controlUnder)
     const ctl = this.controlUnder(x, y);
     if (ctl) { this.app.operate(ctl.item, ctl.hit.control, { delta: ctl.hit.delta, big: e.shiftKey, kind: 'click' }); return; }
+    const seam = this.seamAt(x, y);
+    if (seam) { this.app.begin(); this.drag = { kind: 'seam', ...seam }; this.render(); return; }
     const sel = L.items.filter((it) => this.app.selection.has(it.id));
     const px = x * this.scale, py = y * this.scale;
     const h = this.handles(sel).find((q) => Math.abs(q.x - px) <= HANDLE && Math.abs(q.y - py) <= HANDLE);
@@ -210,7 +277,7 @@ export class PanelView {
     const L = this.app.layout();
     const o = this.app.options();
     return {
-      others: L.items.filter((it) => !exclude.has(it.id)).map(bbox),
+      others: [...L.items.filter((it) => !exclude.has(it.id)).map(bbox), ...(this.drag?.items?.some((it) => it.kind === 'device' || it.profile) ? this.app.snapExtras?.(exclude) || [] : [])],
       panel: L.panel,
       grid: { snap: L.grid.snap && !e.altKey, pitch: L.grid.pitch },
       objects: o.snapObjects && !e.altKey,
@@ -255,9 +322,11 @@ export class PanelView {
     const d = this.drag;
     if (!d) {
       const ctl = this.app.tool() === 'select' ? this.controlUnder(...this.toPanel(e)) : null;
-      const label = ctl ? `${ctl.hit.control.label || ctl.hit.control.id}: click or scroll` : '';
+      const [px, py] = this.toPanel(e);
+      const seam = !ctl && this.app.tool() === 'select' ? this.seamAt(px, py) : null;
+      const label = ctl ? `${ctl.hit.control.label || ctl.hit.control.id}: click or scroll` : seam ? 'Tile seam: drag to move it' : '';
       if (this.canvas.title !== label) this.canvas.title = label;
-      this.canvas.style.cursor = ctl ? 'pointer' : this.app.tool() === 'select' ? 'default' : 'crosshair';
+      this.canvas.style.cursor = ctl ? 'pointer' : seam ? (seam.axis === 'x' ? 'ew-resize' : 'ns-resize') : this.app.tool() === 'select' ? 'default' : 'crosshair';
       return;
     }
     const [x, y] = this.toPanel(e);
@@ -269,10 +338,17 @@ export class PanelView {
       const snap = snapMove(proposed, this.snapOpts(e, exclude));
       const dx = snap.x - d.box0.x, dy = snap.y - d.box0.y;
       d.items.forEach((it, i) => { Object.assign(it, JSON.parse(JSON.stringify(d.starts[i]))); moveItem(it, dx, dy); });
+      this.app.constrain?.(d.items);
       this.guides = snap.guides; this.spacing = snap.spacing;
       this.app.changedLive();
     } else if (d.kind === 'resize') {
       this.resizeTo(d, x, y, e);
+      this.app.changedLive();
+    } else if (d.kind === 'seam') {
+      const L = this.app.layout();
+      const max = d.axis === 'x' ? L.panel.width : L.panel.height;
+      const v = Math.round(Math.max(20, Math.min(max - 20, d.axis === 'x' ? x : y)) * 2) / 2;
+      L.tiling[d.axis === 'x' ? 'seamsX' : 'seamsY'][d.i] = v;
       this.app.changedLive();
     } else if (d.kind === 'marquee') {
       this.marquee = { x: Math.min(d.x0, x), y: Math.min(d.y0, y), w: Math.abs(x - d.x0), h: Math.abs(y - d.y0) };
@@ -322,7 +398,7 @@ export class PanelView {
     this.guides = []; this.spacing = [];
     if (!d) return;
     const [x, y] = this.toPanel(e);
-    if (d.kind === 'move' || d.kind === 'resize') {
+    if (d.kind === 'move' || d.kind === 'resize' || d.kind === 'seam') {
       if (cancelled) { this.app.undoGesture(); } else this.app.end();
     } else if (d.kind === 'marquee') {
       if (this.marquee && (this.marquee.w > 0.5 || this.marquee.h > 0.5)) {
@@ -340,7 +416,7 @@ export class PanelView {
 
 // Draw a whole panel at `s` CSS px per mm into ctx (already translated to the panel's top-left corner).
 // Used by the view and by the picture exports. opts: { state, profiles, grid, cutLines }
-export function drawPanel(ctx, L, s, { state = {}, profiles, grid = false, cutLines = false } = {}) {
+export function drawPanel(ctx, L, s, { state = {}, profiles, devices, grid = false, cutLines = false } = {}) {
   const W = L.panel.width * s, H = L.panel.height * s, R = (L.panel.radius || 0) * s;
   ctx.save();
   ctx.fillStyle = L.panel.color || '#20252b';
@@ -377,6 +453,8 @@ export function drawPanel(ctx, L, s, { state = {}, profiles, grid = false, cutLi
         for (const h of g.holes) { ctx.beginPath(); ctx.arc(h.cx * s, h.cy * s, Math.max(1.5, h.r * s), 0, 2 * Math.PI); ctx.stroke(); }
         ctx.restore();
       }
+    } else if (it.kind === 'device') {
+      drawDevice(ctx, it, devices?.byId[it.device], s, { cutLines });
     } else if (it.kind === 'text') {
       ctx.save();
       const [cx, cy] = center(it);

@@ -1,14 +1,84 @@
 {
-  "about": "Measured cutout profiles for your own physical panels. Empty on purpose: fill in real measurements, never guesses. See README, 'Your own profiles'. Same fields as the standard profiles in app/profiles.js; positions are relative to the part's center, +y down.",
+  "about": "Measured profiles for your own hardware. Empty on purpose: fill in real measurements, never guesses. See README, 'Your own profiles'. \"profiles\" are instrument cutouts (same fields as app/profiles.js; positions relative to the part's center, +y down). \"devices\" are whole devices for Your hardware (same fields as app/hardware.js; mm, positions from the top-left corner of the front face, +y down); the page's Measure it form writes them.",
   "example": {
     "id": "my-switch-panel",
     "name": "My USB switch panel (measured)",
     "units": "mm",
-    "bezel": { "shape": "rect", "width": 0, "height": 0, "radius": 0 },
-    "cutout": { "shape": "rect", "width": 0, "height": 0, "radius": 0 },
-    "holes": { "diameter": 0, "positions": [] },
-    "sources": [{ "title": "Measured with calipers by <name>, <date>", "url": "" }],
+    "bezel": {
+      "shape": "rect",
+      "width": 0,
+      "height": 0,
+      "radius": 0
+    },
+    "cutout": {
+      "shape": "rect",
+      "width": 0,
+      "height": 0,
+      "radius": 0
+    },
+    "holes": {
+      "diameter": 0,
+      "positions": []
+    },
+    "sources": [
+      {
+        "title": "Measured with calipers by <name>, <date>",
+        "url": ""
+      }
+    ],
     "verify": true
   },
-  "profiles": []
+  "deviceExample": {
+    "id": "my-switch-box",
+    "name": "My switch box (measured)",
+    "kind": "faceplate",
+    "outline": {
+      "w": 0,
+      "h": 0,
+      "r": 0,
+      "src": "measured"
+    },
+    "holes": {
+      "d": 0,
+      "positions": [
+        [
+          0,
+          0
+        ]
+      ],
+      "screw": "M4 pan head",
+      "src": "measured"
+    },
+    "mounts": {
+      "front": {
+        "label": "Faceplate in front of the panel",
+        "openings": [
+          {
+            "shape": "rect",
+            "x": 0,
+            "y": 0,
+            "w": 0,
+            "h": 0,
+            "r": 0,
+            "label": "body",
+            "src": "measured"
+          }
+        ]
+      }
+    },
+    "keepout": {
+      "w": 0,
+      "h": 0,
+      "depth": 0,
+      "src": "measured"
+    },
+    "sources": {
+      "measured": {
+        "kind": "measured",
+        "title": "Measured by owner (<name>), <date>"
+      }
+    }
+  },
+  "profiles": [],
+  "devices": []
 }
