@@ -1,5 +1,7 @@
 # AvioWeave Cockpit Designer
 
+![AvioWeave Cockpit Designer: from browser to cockpit. A laser cutting instrument holes in a wooden panel.](docs/social-preview-640.jpg)
+
 AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight simulator peripherals. AvioWeave is a
 collection of open-source libraries that connects physical flight simulator hardware to web browsers, enabling
 cross-platform cockpit integration without manufacturer-specific desktop software.
