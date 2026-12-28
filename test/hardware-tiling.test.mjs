@@ -263,7 +263,7 @@ test('unverified profiles trigger the export warning', () => {
 test('version 1 layouts still load; devices and project settings round-trip', () => {
   const old = { format: 'avioweave-cockpit-layout', version: 1, panel: { width: 300, height: 200 }, items: [{ kind: 'gauge', type: 'clock', x: 0, y: 0, w: 50, h: 50 }] };
   const L = normalizeLayout(old);
-  assert.equal(L.version, 2);
+  assert.equal(L.version, 3);
   assert.equal(L.machine.preset, 'hobby-pro');
   const big = bigPanel();
   assert.deepEqual(normalizeLayout(JSON.parse(JSON.stringify(big))), big);
@@ -304,8 +304,9 @@ test('the home cockpit sample: three columns by two rows, every seam jointed, ev
   assert.deepEqual(proj.warnings.filter((w) => !['unverified'].includes(w.kind)), []);
   for (const g of proj.segments) assert.ok(g.spots.length >= 1, g.id);
   for (const p of proj.parts) assert.ok(p.fit, p.id);
-  assert.deepEqual(proj.unverified.map((u) => u.id).sort(), ['d3', 'd4', 'd6', 'd7']);
+  assert.deepEqual(proj.unverified.map((u) => u.id).sort(), ['d6', 'd7']);    // only the slide-ins' slot depths are estimates now
   assert.ok(proj.fasteners.some((f) => f.name === 'M4 pan head screw' && f.count === 20));
+  assert.ok(proj.fasteners.some((f) => /M2.9/.test(f.name) && f.count === 4));
   assert.ok(proj.fasteners.some((f) => f.name === 'Plastic washer' && f.count === 8));
 });
 

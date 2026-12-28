@@ -4,12 +4,16 @@
 
 import { collectCuts } from './cuts.js';
 import { deviceGeometry } from './hardware.js';
-import { buildPath, flatten } from './wall.js';
+import { buildPath, flatten, kerfPattern } from './wall.js';
+import { framePath, enclosureParts, slantU } from './enclosure.js';
+import { placeRibs } from './collide.js';
 import { tileCells, tileOutline } from './tiling.js';
 import { drawGauge } from './catalog.js';
 import { drawDevice } from './hardware-draw.js';
 
 let THREE = null;
+// points along a frame arc (framePath segment)
+const arcPts2 = (g) => { const n = Math.max(6, Math.ceil(g.len / 3)); return Array.from({ length: n + 1 }, (_, i) => { const a = g.a0 + ((g.a1 - g.a0) * i) / n; return [g.c[0] + g.r * Math.cos(a), g.c[1] + g.r * Math.sin(a)]; }); };
 async function three() {
   if (!THREE) THREE = await import('../vendor/three/three.module.min.js');
   return THREE;
@@ -26,8 +30,19 @@ export async function openPreview(canvas, layout, ctx) {
   scene.background = new T.Color('#15181c');
   const W = layout.panel.width, H = layout.panel.height, t = layout.machine?.thickness || 3.175;
   const root = new T.Group();
-  root.position.set(-W / 2, H / 2, 0);                 // panel centered on the origin; panel mm (x right, y down) -> y up
-  scene.add(root);
+  // panel centered on the origin; panel mm (x right, y down) -> y up. The panel and everything fixed to it sit in
+  // `root`, which leans back about the panel's lower edge (the enclosure's tilt); the table and the base don't.
+  const enc = layout.enclosure?.enabled ? layout.enclosure : null;
+  const tilt = enc ? (enc.tilt * Math.PI) / 180 : 0;
+  const pivot = new T.Group();
+  pivot.position.set(0, -H / 2, 0);
+  pivot.rotation.x = -tilt;
+  scene.add(pivot);
+  root.position.set(-W / 2, H, 0);
+  pivot.add(root);
+  const world = new T.Group();                          // table coordinates: x as the panel, y up from the table, z toward you
+  world.position.set(-W / 2, -H / 2, 0);
+  scene.add(world);
   const Y = (y) => -y;
 
   // ---- the panel sheet, with every hole and slot cut out
@@ -40,6 +55,7 @@ export async function openPreview(canvas, layout, ctx) {
     if (c.kind === 'slot') continue;
     const s = c.shape, path = new T.Path();
     if (s.type === 'circle') path.absarc(s.cx, Y(s.cy), s.r, 0, Math.PI * 2, true);
+    else if (s.type === 'poly') { s.pts.forEach(([x, y], i) => (i ? path.lineTo(x, Y(y)) : path.moveTo(x, Y(y)))); path.closePath(); }
     else { path.moveTo(s.x, Y(s.y)); path.lineTo(s.x, Y(s.y + s.h)); path.lineTo(s.x + s.w, Y(s.y + s.h)); path.lineTo(s.x + s.w, Y(s.y)); path.closePath(); }
     shape.holes.push(path);
   }
@@ -75,8 +91,8 @@ export async function openPreview(canvas, layout, ctx) {
     } else if (it.kind === 'device') {
       const p = ctx.devices?.byId[it.device];
       if (!p) continue;
-      const g = deviceGeometry(it, p);
-      const front = p.kind !== 'slide-in' && g.mount === 'front';
+      const g = deviceGeometry(it, p, { web: layout.machine?.web });
+      const front = p.kind !== 'slide-in' && (g.mount === 'front' || g.mount === 'surface' || g.mount === 'cable');
       const m = facePlane(it.w, it.h, (c2, cw, ch, k) => drawDevice(c2, { ...it, x: 0, y: 0 }, p, k, {}), front ? 3.2 : -t - 0.5);
       m.position.x = it.x + it.w / 2; m.position.y = Y(it.y + it.h / 2);
       if (p.kind !== 'slide-in') {
@@ -85,12 +101,20 @@ export async function openPreview(canvas, layout, ctx) {
         root.add(plate);
         root.add(m);
       }
-      if (g.keepout) {
+      if (g.keepout && p.kind !== 'slide-in') {
         const k = g.keepout;
         const box = new T.Mesh(new T.BoxGeometry(k.w, k.h, k.depth), behindMat);
-        // behind the panel; a slide-in's base reaches a little out in front, where its handle or levers are
-        box.position.set(k.x + k.w / 2, Y(k.y + k.h / 2), p.kind === 'slide-in' ? 60 - k.depth / 2 : -t - k.depth / 2);
+        box.position.set(k.x + k.w / 2, Y(k.y + k.h / 2), -t - k.depth / 2);
         root.add(box);
+      }
+      if (g.body) {
+        // a slide-in device stands on the table: its body from depthFront in front to depthBehind behind
+        const b = g.body, dz = b.depthFront + b.depthBehind;
+        const box = new T.Mesh(new T.BoxGeometry(b.w, b.h, dz), new T.MeshStandardMaterial({ color: '#8fb3e0', transparent: true, opacity: 0.28, depthWrite: false }));
+        box.position.set(b.x + b.w / 2, b.h / 2, (b.depthFront - b.depthBehind) / 2);
+        world.add(box);
+        const edges = new T.LineSegments(new T.EdgesGeometry(box.geometry), new T.LineBasicMaterial({ color: '#b9d4f5' }));
+        edges.position.copy(box.position); world.add(edges);
       }
     } else if (it.kind === 'text' || it.kind === 'line' || (it.kind === 'rect' && it.layer !== 'cut')) {
       // engraving as a pale picture on the face
@@ -138,11 +162,61 @@ export async function openPreview(canvas, layout, ctx) {
       root.add(led);
       const n = Math.max(2, Math.round((x1 - x0) / 250));
       for (let i = 0; i < n; i++) {
-        const l = new T.SpotLight('#ffdcae', 60, H * 2, Math.PI / 3, 0.5, 0);
+        const l = new T.SpotLight('#ffdcae', 30, H * 1.3, Math.PI / 3.5, 0.5, 0);
         l.position.set(x0 + ((i + 0.5) * (x1 - x0)) / n, -3, wall.led.width / 2 + 2);
         l.target.position.set(l.position.x, -H * 0.6, 0);
         root.add(l); root.add(l.target);
       }
+    }
+  }
+
+  // ---- the enclosure: walls round the panel (thin surfaces with their slits), base on the table, brace, ribs
+  if (enc) {
+    const t3 = t, sb = enc.setback || 0, D = enc.depth;
+    const wood = new T.MeshStandardMaterial({ color: '#7a6646', roughness: 0.85, side: T.DoubleSide });
+    const slitMat = new T.LineBasicMaterial({ color: '#1a1006' });
+    const path = framePath(layout, t3);
+    for (const g of path) {
+      if (g.type === 'break') continue;
+      const pts = g.type === 'line' ? [g.from, g.to] : arcPts2(g);
+      const pos = [], idx = [];
+      // a wall's lower end meets the table on a slant when the panel leans back
+      const low = (y, v) => (y >= H - 1e-6 && enc.bottom !== 'lip' ? H - slantU(v, sb, enc.tilt) : y);
+      pts.forEach(([x, y], i) => { pos.push(x, Y(low(y, 0)), sb, x, Y(low(y, D)), sb - D); if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } });
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+      root.add(new T.Mesh(geo, wood));
+      if (g.type === 'arc' && enc.curve !== 'ribs') {
+        // the living hinge: one dark line per slit row, on the wall's outside
+        const kp = kerfPattern(g.len, D, { thickness: t3, radius: g.r });
+        const seg = [];
+        for (const [a, b] of kp.lines) {
+          const ang = g.a0 + (g.a1 - g.a0) * (a[0] / g.len), rr = g.r + t3 / 2 + 0.4;
+          const x = g.c[0] + rr * Math.cos(ang), y = g.c[1] + rr * Math.sin(ang);
+          seg.push(x, Y(y), sb - Math.max(0, a[1]), x, Y(y), sb - Math.min(D, b[1]));
+        }
+        const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(seg, 3));
+        root.add(new T.LineSegments(lg, slitMat));
+      }
+    }
+    const parts = enclosureParts(layout, { thickness: t3, kerf: 0, ribXs: enc.back === 'ribs' ? placeRibs(layout, { profiles: ctx.profiles, devices: ctx.devices, thickness: t3 }).xs : [], slots: slots.map((s) => ({ ...s, depthBehind: 80 })) }).parts;
+    const baseP = parts.find((p) => p.kind === 'frame-base');
+    if (baseP) {
+      const sh = new T.Shape(baseP.outline.map(([x, z]) => new T.Vector2(x, -z)));
+      const m = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: t3, bevelEnabled: false }), new T.MeshStandardMaterial({ color: '#4a3e2a', roughness: 1 }));
+      m.rotation.x = Math.PI / 2;                       // shape (x, -z) -> table (x, z); thickness goes down
+      world.add(m);
+    }
+    if (enc.back === 'brace') {
+      const bh = Math.max(20, Math.min(enc.braceH || 60, H - 30));
+      const m = new T.Mesh(new T.BoxGeometry(W, bh, t3), wood);
+      m.position.set(W / 2, Y(10 + bh / 2), sb - (D - 6 - t3 / 2));
+      root.add(m);
+    }
+    for (const p of parts.filter((q) => q.kind === 'frame-rib')) {
+      const m = new T.Mesh(new T.BoxGeometry(t3, H, D - sb - t3 - 6), wood);
+      m.position.set(p.x, Y(H / 2), -t3 - (D - sb - t3 - 6) / 2);
+      root.add(m);
     }
   }
 
@@ -154,10 +228,12 @@ export async function openPreview(canvas, layout, ctx) {
 
   const camera = new T.PerspectiveCamera(35, 1, 1, 20000);
   const span = Math.max(W, H) * 0.95;
-  const view = { yaw: -0.68, pitch: layout.wall?.enabled ? 0.12 : 0.3, dist: span / (2 * Math.tan((35 * Math.PI) / 360)) };
+  // view.target: the point the camera turns round (the panel's middle unless set)
+  const view = { yaw: -0.68, pitch: layout.wall?.enabled ? 0.12 : 0.3, dist: span / (2 * Math.tan((35 * Math.PI) / 360)), target: [0, 0, -20] };
   const place = () => {
-    camera.position.set(view.dist * Math.sin(view.yaw) * Math.cos(view.pitch), view.dist * Math.sin(view.pitch), view.dist * Math.cos(view.yaw) * Math.cos(view.pitch));
-    camera.lookAt(0, 0, -20);
+    const [tx, ty, tz] = view.target;
+    camera.position.set(tx + view.dist * Math.sin(view.yaw) * Math.cos(view.pitch), ty + view.dist * Math.sin(view.pitch), tz + view.dist * Math.cos(view.yaw) * Math.cos(view.pitch));
+    camera.lookAt(tx, ty, tz);
   };
   const size = () => {
     const r = canvas.getBoundingClientRect();

@@ -12,6 +12,9 @@ import { SIZES } from './joints.js';
 import { fitOnBed, usable, machineProblems } from './machine.js';
 import { deviceGeometry, statusOf } from './hardware.js';
 import { wallParts } from './wall.js';
+import { enclosureParts } from './enclosure.js';
+import { collisions, placeRibs } from './collide.js';
+import { tileOrientation } from './tiling.js';
 import { polyBounds, movePts, moveShape, rectOf, shapeGap, pointInPoly, cleanPoly } from './geom.js';
 
 const ARROW = { right: '\u2192', left: '\u2190', up: '\u2191', down: '\u2193' };
@@ -119,6 +122,65 @@ function splitStrip(part, max, gap = 12) {
   return { pieces, splices };
 }
 
+// Split any long flat part across its length (x) into pieces that fit the bed (either way round unless locked),
+// cutting only where no hole, slit or end joint is near. Each cut gets a glued splice plate. Returns
+// { pieces, splices, error }. Parts are in their own coordinates (bounding box from 0).
+export function splitLong(raw, machine, { locked = false, gap = 10 } = {}) {
+  const b = polyBounds(raw.outline);
+  const u = usable(machine);
+  const h = b.h;
+  const maxLen = Math.max(h <= u.h + 1e-6 ? u.w : 0, !locked && h <= u.w + 1e-6 ? u.h : 0) - 2;
+  if (!(maxLen > 30)) return { pieces: [raw], splices: [], error: `${raw.id} (${raw.name}) is ${Math.round(h)} mm wide: wider than the bed either way round.` };
+  if (b.w <= maxLen) return { pieces: [raw], splices: [] };
+  const busy = [];
+  for (const q of raw.holes || []) { const r = q.type === 'poly' ? polyBounds(q.pts) : rectOf(q); busy.push([r.x - gap, r.x + r.w + gap]); }
+  for (const l of raw.cutLines || []) { const r = polyBounds(l); busy.push([r.x - gap, r.x + r.w + gap]); }
+  // keep away from shaped ends (fingers, slants, tabs): the first and last 30 mm
+  busy.push([b.x - 1, b.x + 30], [b.x + b.w - 30, b.x + b.w + 1]);
+  const ok = (x) => busy.every(([p, q]) => x < p || x > q);
+  // as few pieces as fit, cut near even spacing; else cut greedily as far along as each piece allows
+  let cuts = null;
+  for (let n = Math.ceil(b.w / maxLen); n <= Math.ceil(b.w / maxLen) + 2 && !cuts; n++) {
+    const tryCuts = [];
+    let prev = b.x, good = true;
+    for (let k = 1; k < n && good; k++) {
+      const target = b.x + (b.w * k) / n;
+      let found = null;
+      for (let d = 0; d <= b.w / n / 2 && found === null; d += 1) for (const x of [target - d, target + d]) if (found === null && ok(x) && x - prev <= maxLen && x - prev > 40) found = x;
+      if (found === null) good = false; else { tryCuts.push(found); prev = found; }
+    }
+    if (good && b.x + b.w - prev <= maxLen) cuts = tryCuts;
+  }
+  if (!cuts) {
+    cuts = [];
+    let start = b.x;
+    while (b.x + b.w - start > maxLen) {
+      let x = start + maxLen;
+      while (x > start + 40 && !ok(x)) x -= 1;
+      if (x <= start + 40) return { pieces: [raw], splices: [], error: `${raw.id} (${raw.name}) is ${Math.round(b.w)} mm long and has no clear place to split; turn on passthrough or change it.` };
+      cuts.push(x); start = x;
+    }
+  }
+  const bounds = [b.x, ...cuts, b.x + b.w];
+  const pieces = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const x0 = bounds[i], x1 = bounds[i + 1];
+    const inside = (r) => { const cx = r.x + r.w / 2; return cx >= x0 && cx < x1; };
+    pieces.push({ ...raw, id: `${raw.id}.${i + 1}`, name: `${raw.name}, piece ${i + 1} of ${bounds.length - 1}`, outline: clipPolyX(raw.outline, x0, x1),
+      holes: (raw.holes || []).filter((q) => inside(q.type === 'poly' ? polyBounds(q.pts) : rectOf(q))),
+      cutLines: (raw.cutLines || []).filter((l) => inside(polyBounds(l))),
+      bends: (raw.bends || []).filter((bd) => bd.zone[0] >= x0 && bd.zone[1] <= x1).map((bd) => ({ ...bd, zone: [bd.zone[0] - x0, bd.zone[1] - x0] })),
+      labels: [], joinsTo: [i > 0 ? `${raw.id}.${i}` : null, i < bounds.length - 2 ? `${raw.id}.${i + 2}` : null].filter(Boolean) });
+  }
+  const splices = cuts.map((x, i) => {
+    const ys = clipPolyX(raw.outline, x - 1, x + 1).map(([, y]) => y);
+    const len = Math.max(10, Math.max(...ys) - Math.min(...ys) - 8);
+    return { id: `${raw.id}.S${i + 1}`, kind: 'splice', name: `Splice plate behind ${raw.id}.${i + 1} / ${raw.id}.${i + 2}`, qty: 1,
+      outline: [[0, 0], [SIZES.strip.width, 0], [SIZES.strip.width, len], [0, len]], holes: [], cutLines: [], labels: [] };
+  });
+  return { pieces, splices };
+}
+
 // Everything. ctx = { profiles, devices, machine, faceOutlines, isRound }
 export function buildProject(layout, ctx) {
   const { profiles, devices, machine } = ctx;
@@ -131,6 +193,7 @@ export function buildProject(layout, ctx) {
   const addF = (name, n, why, supply = false) => { if (!n) return; const f = fasteners.get(name) || { name, count: 0, why: new Set(), supply }; f.count = supply ? 1 : f.count + n; f.why.add(why); fasteners.set(name, f); };
 
   for (const p of machineProblems(machine)) warnings.push({ kind: 'machine', message: `Machine: ${p}.` });
+  const locked = new Set(tiling.locked || []);
   const cuts = collectCuts(layout, { profiles, devices });
   const clearance = checkClearance(layout, cuts, { web: machine.web, seamsX, seamsY });
   for (const c of clearance) warnings.push({ kind: c.kind, message: c.message, line: c.line });
@@ -141,7 +204,8 @@ export function buildProject(layout, ctx) {
     if (it.kind !== 'device') continue;
     const p = devices?.byId[it.device];
     if (!p) { warnings.push({ kind: 'device', message: `${it.id}: unknown device "${it.device}".` }); continue; }
-    const g = deviceGeometry(it, p);
+    const g = deviceGeometry(it, p, { web: machine.web });
+    for (const pr of g.problems) warnings.push({ kind: 'device', message: `${it.id} (${p.name}): ${pr}.` });
     if (g.status === 'estimate') unverified.push({ id: it.id, name: p.name, what: [...new Set(g.unverified)] });
     if (p.holes?.positions?.length) {
       const screw = (p.holes.screw || 'M4 pan head').split(',')[0].trim();
@@ -154,8 +218,19 @@ export function buildProject(layout, ctx) {
     if (it.kind === 'gauge' && it.profile && profiles?.byId[it.profile]?.holes?.positions?.length) addF('#6 or M3.5 instrument screw', profiles.byId[it.profile].holes.positions.length, '3 1/8 and 2 1/4 in instruments');
   }
 
+  // ---- the enclosure first: its tabs shape the panel's outer edges
+  const slots = cuts.filter((c) => c.kind === 'slot').map((c) => {
+    const it = c.item, p = devices?.byId[it.device];
+    return { x: rectOf(c.shape).x, w: rectOf(c.shape).w, depth: rectOf(c.shape).h, depthBehind: p?.body?.depthBehind ?? 80 };
+  });
+  const encOn = !!layout.enclosure?.enabled;
+  const ribs = encOn && layout.enclosure.back === 'ribs' ? placeRibs(layout, { profiles, devices, web: machine.web, thickness: machine.thickness }) : { xs: [], skipped: [] };
+  for (const s of ribs.skipped) warnings.push({ kind: 'enclosure', message: `No clear place for a rib near ${Math.round(s)} mm (device bodies behind the panel): left out.` });
+  const enc = encOn ? enclosureParts(layout, { thickness: machine.thickness, kerf: machine.kerf, fit: tiling.fit || 0, slots, ribXs: ribs.xs, seamsX, seamsY }) : { parts: [], warnings: [], tabs: [], ribs: [] };
+  for (const m of enc.warnings) warnings.push({ kind: 'enclosure', message: `Enclosure: ${m}` });
+  const issues = collisions(layout, { profiles, devices, web: machine.web, thickness: machine.thickness, ribs: enc.ribs });
+
   // ---- tiles
-  const slots = cuts.filter((c) => c.kind === 'slot').map((c) => ({ x: rectOf(c.shape).x, w: rectOf(c.shape).w, depth: rectOf(c.shape).h }));
   const segments = seamSegments(layout, seamsX, seamsY, { joint, cuts, kerf: machine.kerf, fit: tiling.fit || 0, web: machine.web });
   const cells = tileCells(layout, seamsX, seamsY);
   const multi = cells.length > 1;
@@ -165,7 +240,7 @@ export function buildProject(layout, ctx) {
   for (const t of cells) {
     const cell = { x: t.x0, y: t.y0, w: t.x1 - t.x0, h: t.y1 - t.y0 };
     const inCell = (x, y) => x >= t.x0 - 1e-6 && x < t.x1 + (t.col === t.cols - 1 ? 1e-6 : 0) && y >= t.y0 - 1e-6 && y < t.y1 + (t.row === t.rows - 1 ? 1e-6 : 0);
-    const outline = tileOutline(layout, t, segments, slots);
+    const outline = tileOutline(layout, t, segments, slots, enc.tabs);
     const holes = [];
     for (const c of cuts) {
       if (c.kind === 'slot') continue;
@@ -229,7 +304,6 @@ export function buildProject(layout, ctx) {
       const strip = localize({ id, kind: 'strip', name: `Backer strip behind ${seg.A} | ${seg.B}`, qty: 1, outline: [[0, 0], [wid, 0], [wid, len], [0, len]], holes, cutLines: [], engrave: [],
         labels: [{ text: `${id}: ${seg.A} | ${seg.B}`, x: wid / 2, y: Math.min(len / 2, 30), size: 3.5, rot: 90 }], placed: s });
       strip.fit = fitOnBed(machine, strip.size.w, strip.size.h);
-      if (!strip.fit) warnings.push({ kind: 'fit', message: `${id} is ${Math.round(len)} mm long: larger than the bed.` });
       parts.push(strip);
       addF('#4 x 3/8 in wood screw (or glue)', holes.length, 'backer strips');
       // a strip behind the panel must not hit a device body
@@ -251,6 +325,19 @@ export function buildProject(layout, ctx) {
     if (joint !== 'backer' && !seg.spots.length) warnings.push({ kind: 'joint', message: `Seam ${seg.A} | ${seg.B} has no room for a ${joint} joint (too close to cutouts): it is a plain butt joint. Add a backer strip by hand or move the seam.` });
   }
 
+  // ---- enclosure parts: split what is longer than the bed, number everything
+  if (encOn) {
+    for (const raw0 of enc.parts) {
+      const raw = localize({ ...raw0, engrave: [] });
+      const { pieces, splices, error } = splitLong(raw, machine, { locked: locked.has(raw.id) });
+      if (error) warnings.push({ kind: 'fit', message: error });
+      for (const pc of [...pieces, ...splices]) parts.push(localize({ ...pc, engrave: [] }));
+      if (splices.length) addF('Wood glue', 1, 'frame splices', true);
+    }
+    addF('Wood glue', 1, 'enclosure joints', true);
+    if (enc.tabs.length) addF('Wood glue', 1, 'panel tabs in the walls', true);
+  }
+
   // ---- glareshield wall
   if (layout.wall?.enabled) {
     const w = wallParts(layout.wall, layout.panel.width, { thickness: machine.thickness, kerf: machine.kerf, fit: tiling.fit || 0 });
@@ -259,7 +346,7 @@ export function buildProject(layout, ctx) {
     for (const raw of w.parts) {
       const p0 = localize({ ...raw, engrave: [] });
       if (p0.kind === 'wall-plate' && !fitOnBed(machine, p0.size.w, p0.size.h)) {
-        for (const piece of splitPlate(raw, machine, joint, tiling.fit || 0)) { piece.fit = fitOnBed(machine, piece.size.w, piece.size.h); parts.push(piece); if (!piece.fit) warnings.push({ kind: 'fit', message: `${piece.id} is still larger than the bed.` }); }
+        for (const piece of splitPlate(raw, machine, joint, tiling.fit || 0)) parts.push(piece);
         continue;
       }
       if ((p0.kind === 'wall-fascia' || p0.kind === 'wall-ledge' || p0.kind === 'wall-side') && !fitOnBed(machine, p0.size.w, p0.size.h)) {
@@ -271,20 +358,35 @@ export function buildProject(layout, ctx) {
         continue;
       }
       p0.fit = fitOnBed(machine, p0.size.w, p0.size.h);
-      if (!p0.fit) warnings.push({ kind: 'fit', message: `${p0.id} (${p0.name}) is larger than the bed.` });
       parts.push(p0);
     }
     addF('Wood glue', 1, 'glareshield', true);
     if (layout.wall.led?.enabled) addF(`LED strip, ${layout.wall.led.width} mm wide, about ${Math.round(layout.panel.width / 10) / 100} m`, 1, 'glareshield light', true);
     // part labels on wall pieces
-    for (const p of parts) if (p.kind?.startsWith('wall') || p.kind === 'splice') {
-      if (p.labels.length) continue;
-      const size = Math.min(4, p.size.h / 3, p.size.w / (p.id.length * 0.7));
-      const spot = spotOr(p.outline, p.holes, [[Math.min(p.size.w / 2, 30), p.size.h / 2], [p.size.w / 2, p.size.h / 2]], size, p.id, p.cutLines);
-      p.labels.push({ text: p.id, x: spot.x, y: spot.y, size });
+  }
+  // part numbers on everything that has none yet
+  for (const p of parts) {
+    if (p.labels.length || p.kind === 'tile' || p.kind === 'key') continue;
+    const size = Math.max(2, Math.min(4, p.size.h / 3, p.size.w / (p.id.length * 0.7)));
+    const spot = spotOr(p.outline, p.holes, [[Math.min(p.size.w / 2, 30), p.size.h / 2], [p.size.w / 2, p.size.h / 2]], size, p.id, p.cutLines);
+    p.labels.push({ text: p.id, x: spot.x, y: spot.y, size });
+  }
+  // how each part lies on the bed: as drawn, or a quarter turn; locked parts never turn
+  const pass = Number.isFinite(usable(machine).h) ? '' : ' (passthrough)';
+  for (const p of parts) {
+    p.locked = locked.has(p.id);
+    p.fit = tileOrientation({ w: p.size.w, h: p.size.h }, machine, { locked: p.locked });
+    if (!p.fit) warnings.push({ kind: 'fit', message: `${p.id} (${p.name}, ${Math.round(p.size.w)} x ${Math.round(p.size.h)} mm) does not fit the bed${p.locked ? ' with its rotation locked' : ''}.` });
+    // the feed arrow: which way the part goes into the machine (the bed's depth); turned parts feed sideways
+    if ((p.kind === 'tile' || p.kind === 'frame-strip' || p.kind === 'frame-base') && p.fit && p.size.w > 50 && p.size.h > 30) {
+      const text = p.fit === 'turned' ? `\u2194 feed${pass}` : `\u2195 feed${pass}`;
+      const spot = freeSpot(p.outline, p.holes, gridSpots({ x: 0, y: 0, w: p.size.w, h: p.size.h }, p.size.w * 0.5, p.size.h * 0.75, 4)
+        .filter(([x, y]) => p.labels.every((l) => Math.abs(l.y - y) > 6 || Math.abs(l.x - x) > (l.text.length + text.length) * 1.2)), 3, text, p.cutLines);
+      if (spot) p.labels.push({ text, x: spot.x, y: spot.y, size: 3, feed: true });
     }
   }
-  return { parts, segments, cells, warnings, fasteners: [...fasteners.values()].map((f) => ({ name: f.name, count: f.count, why: [...f.why].join(', '), supply: f.supply })), cuts, unverified, clearance };
+  const bodies = layout.items.filter((it) => it.kind === 'device' && devices?.byId[it.device]?.kind === 'slide-in').map((it) => ({ id: it.id, rect: deviceGeometry(it, devices.byId[it.device], { web: machine.web }).body })).filter((b) => b.rect);
+  return { parts, segments, cells, issues, bodies, enclosure: enc, ribs: ribs.xs, warnings, fasteners: [...fasteners.values()].map((f) => ({ name: f.name, count: f.count, why: [...f.why].join(', '), supply: f.supply })), cuts, unverified, clearance };
 }
 
 // Split the wall's top plate across its width (vertical seams), joined with the panel's joint style.

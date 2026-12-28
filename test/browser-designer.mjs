@@ -41,7 +41,7 @@ async function run(base, out) {
     check(`${w}x${h}: no page scrolling`, m.sw <= m.iw && m.sh <= m.ih, JSON.stringify(m));
     check(`${w}x${h}: palette scrolls inside`, m.pal === 'auto' && m.palScroll);
     check(`${w}x${h}: header is one row`, m.header < 50, `${m.header}px`);
-    check(`${w}x${h}: Your hardware is the first palette group`, await page.evaluate(() => document.querySelector('#gauge-list h2')?.textContent === 'Your hardware' && document.querySelectorAll('.device-item').length === 7));
+    check(`${w}x${h}: Your hardware is the first palette group`, await page.evaluate(() => document.querySelector('#gauge-list h2')?.textContent === 'Your hardware' && document.querySelectorAll('.device-item').length === 8 && !!document.querySelector('[data-device="single-knob"]')));
     // the right column scrolls inside and its end (the saved list, under the Restore backup row) can be reached
     const last = await page.evaluate(() => {
       const pane = document.querySelector('.props');
@@ -253,7 +253,11 @@ async function run(base, out) {
   check('the dropped device snapped to the grid', radio && near(radio.x / 6.35, Math.round(radio.x / 6.35)), `${radio?.x}`);
   await page.click('[data-device="instrument-display"]');
   await wait();
-  check('an estimated device shows MEASURE BEFORE CUTTING in Selection', /MEASURE BEFORE CUTTING/.test(await page.textContent('#sel-body')));
+  check('instrument display defaults to the open face with screw ears (ear settings shown)', (await L()).items.at(-1).mount === 'open' && /Ear radius/.test(await page.textContent('#sel-body')));
+  await page.fill('#sel-body input[aria-label="Ear radius in mm"]', '10');
+  await page.press('#sel-body input[aria-label="Ear radius in mm"]', 'Enter');
+  await wait();
+  check('ear radius setting is saved on the item', (await L()).items.at(-1).ears?.r === 10, JSON.stringify((await L()).items.at(-1).ears));
   await page.selectOption('#sel-body select[aria-label="How it is fitted"]', 'behind');
   await wait();
   check('fitted behind the panel: all from the maker\'s template', /published data/.test(await page.textContent('#sel-body')) && (await L()).items.at(-1).mount === 'behind');
@@ -265,6 +269,15 @@ async function run(base, out) {
   await page.keyboard.press('ArrowUp');
   await wait();
   check('nudging a slide-in up keeps it on the lower edge', near((await L()).items.at(-1).y + yoke.h, 300));
+  // the yoke's body (208 mm tall) under the radio: a red collision in Issues; moving it clears it
+  await page.evaluate(() => { const d = window.designer, L = d.layout, r = L.items.find((i) => i.device === 'radio-panel'), y = L.items.find((i) => i.device === 'yoke'); y.x = r.x; d.layout = L; });
+  await wait();
+  const col = await page.evaluate(() => ({ e: window.designer.overlay.issues.filter((q) => q.level === 'error').length, sum: document.getElementById('issues-sum').textContent }));
+  check('yoke body under the radio: a collision listed in Issues', col.e > 0 && /collision/.test(col.sum), JSON.stringify(col));
+  await page.screenshot({ path: `${out}/collision-2d.png` });
+  await page.evaluate(() => { const d = window.designer, L = d.layout, y = L.items.find((i) => i.device === 'yoke'); y.x = 700; d.layout = L; });
+  await wait();
+  check('moving the yoke clears the collision', await page.evaluate(() => !window.designer.overlay.issues.some((q) => q.level === 'error' && q.ids.some((i) => window.designer.layout.items.find((it) => it.id === i)?.device === 'yoke'))));
   await page.evaluate(() => { const d = window.designer, L = d.layout, r = L.items.find((i) => i.device === 'radio-panel'), f = L.items.find((i) => i.device === 'instrument-display'); f.x = r.x + r.w + 1; f.y = r.y; d.layout = L; });
   await wait();
   const webWarn = await page.evaluate(() => window.designer.overlay.warnings.map((w) => w.kind));
@@ -307,11 +320,22 @@ async function run(base, out) {
   check('stacked ribs: rib parts in the project', await page.evaluate(() => window.designer.project().parts.some((p) => p.kind === 'wall-rib')));
   await page.keyboard.press('Control+z');
   await wait();
+  // v0.4.0: no issues on the sample; the enclosure pane, frame parts, rotation arrows
+  check('home cockpit: Issues says none', /Issues: none/.test(await page.textContent('#issues-sum')));
+  const encInfo = await page.evaluate(() => { const p = window.designer.project(); return { enc: window.designer.layout.enclosure.enabled, strips: p.parts.filter((q) => q.kind === 'frame-strip').length, base: p.parts.some((q) => q.kind === 'frame-base'), turned: window.designer.overlay.tiles.filter((t) => t.fit === 'turned').length, all: window.designer.overlay.tiles.every((t) => t.fit) }; });
+  check('home cockpit: enclosure with frame strips and a base, every tile fits (some turned)', encInfo.enc && encInfo.strips >= 1 && encInfo.base && encInfo.all, JSON.stringify(encInfo));
+  await page.evaluate(() => { document.getElementById('enclosure-section').open = true; document.getElementById('laser-section').open = false; document.getElementById('wall-section').open = false; });
+  await wait(300);
+  check('Base and frame pane: side view and a strip laid flat', await page.evaluate(() => document.querySelectorAll('#enclosure-body .wall-top svg').length === 2));
+  await page.locator('#enclosure-section').screenshot({ path: `${out}/enclosure-pane.png` });
+  await page.screenshot({ path: `${out}/home-cockpit-enclosure-1440x760.png` });
   // exports
   await page.click('#export-btn');
   await wait(300);
   const partsText = await page.textContent('#parts-export');
-  check('export: tiles and parts summary, MEASURE BEFORE CUTTING listed', /6 tiles, 23 parts/.test(partsText) && /MEASURE BEFORE CUTTING/.test(partsText), partsText.slice(0, 120));
+  check('export: tiles and parts summary, MEASURE BEFORE CUTTING listed', /6 tiles, \d+ parts/.test(partsText) && /MEASURE BEFORE CUTTING/.test(partsText), partsText.slice(0, 160));
+  check('export: no collisions on the sample, laser files not blocked', !(await page.isDisabled('#nested-btn')) && !/collision/.test(partsText));
+  check('export: each part has a lock-rotation toggle', await page.locator('#parts-export input[data-lock]').count() > 20);
   const [nDl] = await Promise.all([page.waitForEvent('download'), page.click('#nested-btn')]);
   const nested = readFileSync(await nDl.path(), 'utf8');
   check('nested sheets SVG: every part on bed-sized sheets', /Sheet 1 of \d/.test(nested) && ['A1', 'C2', 'W0.1', 'W1.1', 'W4.S2'].every((id) => nested.includes(`id="${id}-outline"`)) && /<g id="CUT" fill="none" stroke="#ff0000"/.test(nested));

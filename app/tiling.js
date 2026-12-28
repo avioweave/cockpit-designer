@@ -8,6 +8,7 @@
 import { usable, fitOnBed } from './machine.js';
 import { jointDepth, seamEdges, featureSpots, toPanel, SIZES } from './joints.js';
 import { lineGap, rectOf, cleanPoly, arcPts, polyBounds } from './geom.js';
+import { cornerRadii } from './enclosure.js';
 
 export const colName = (i) => (i < 26 ? String.fromCharCode(65 + i) : colName(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
 export const tileName = (col, row) => `${colName(col)}${row + 1}`;
@@ -37,29 +38,33 @@ export function tileNeed(t, joint) {
 const seamClear = (axis, s, shapes, web) => shapes.every((sh) => lineGap(sh.shape || sh, axis, s) >= web - 1e-6);
 
 // Pick seams automatically. avoid = shapes a seam should keep `web` from (physical items' faces); cuts = the holes
-// themselves (the fallback when no faces-only seam exists). Returns { seamsX, seamsY, errors }.
-// Tries 1..6 rows; for each, rows sit near even spacing on clear lines, then columns are placed greedily (each tile
-// as wide as the bed allows, seam on the farthest clear line) and rebalanced to even widths when that stays clear.
-// Fewest tiles wins; on a tie, fewer rows (a full-width panel splits mainly across its width).
-export function autoSeams(layout, { machine, joint = 'backer', avoid = [], cuts = [] }) {
+// themselves (the fallback when no faces-only seam exists). Returns { seamsX, seamsY, errors, tiles, seamLength }.
+// Each tile may lie on the bed either way round (allowRotate, default true): a tile taller than the bed's depth
+// can still fit turned a quarter, when its height is under the bed's width. Two families of layouts are tried:
+// rows first (1..6 even rows, then as few columns as fit) and columns first (1..12 even columns, then as few rows).
+// The winner has the fewest tiles, then the shortest total seam length (less to join), then fewer rows.
+// outerReach = how far tabs stick out of the panel's outer edges (enclosure tabs), so edge tiles still fit.
+export function autoSeams(layout, { machine, joint = 'backer', avoid = [], cuts = [], allowRotate = true, outerReach = layout.enclosure?.enabled ? machine.thickness + machine.kerf : 0 }) {
   const W = layout.panel.width, H = layout.panel.height, web = machine.web, p = reach(joint);
-  if (fitOnBed(machine, W, H)) return { seamsX: [], seamsY: [], errors: [] };
-  const u = usable(machine);
+  const u0 = usable(machine), o = 2 * outerReach;
+  const u = { w: u0.w - o, h: Number.isFinite(u0.h) ? u0.h - o : Infinity };
+  const fits = (w, h) => (w <= u.w + 1e-6 && h <= u.h + 1e-6) || (allowRotate && h <= u.w + 1e-6 && w <= u.h + 1e-6);
+  if (fits(W, H)) return { seamsX: [], seamsY: [], errors: [], tiles: 1, seamLength: 0 };
   if (!(u.w > 2 * p + MIN_TILE)) return { seamsX: [], seamsY: [], errors: ['The usable cut area is too small for any tile.'] };
   const clearAt = (axis, s) => seamClear(axis, s, avoid, web) || seamClear(axis, s, cuts, web);
   const strict = (axis, s) => seamClear(axis, s, avoid, web);
-  // widest tile allowed for a row height h (either way round on the bed)
-  const maxWFor = (h) => Math.max(h <= u.h + 1e-6 ? u.w : 0, h <= u.w + 1e-6 ? u.h : 0);
-  const evenSeams = (count, size, axis, fits) => {
+  // the longest tile side allowed along one axis when the other side is `across` (either way round on the bed)
+  const maxAlong = (across) => Math.max(across <= u.h + 1e-6 ? u.w : 0, allowRotate && across <= u.w + 1e-6 ? u.h : 0);
+  const evenSeams = (count, size, axis) => {
     const seams = [];
     for (let i = 1; i < count; i++) {
       const target = (size * i) / count, prev = seams.at(-1) ?? 0;
       let found = null;
       for (const ok of [strict, clearAt]) {
         for (let d = 0; d <= size / count / 2 && found === null; d += 0.5) {
-          for (const s of d ? [target - d, target + d] : [target]) {
-            if (s <= prev + MIN_TILE || s >= size - MIN_TILE || !ok(axis, s)) continue;
-            found = Math.round(s * 10) / 10; break;
+          for (const sv of d ? [target - d, target + d] : [target]) {
+            if (sv <= prev + MIN_TILE || sv >= size - MIN_TILE || !ok(axis, sv)) continue;
+            found = Math.round(sv * 10) / 10; break;
           }
         }
         if (found !== null) break;
@@ -67,7 +72,7 @@ export function autoSeams(layout, { machine, joint = 'backer', avoid = [], cuts 
       if (found === null) return null;
       seams.push(found);
     }
-    return fits(seams) ? seams : null;
+    return seams;
   };
   const greedy = (size, axis, maxLen) => {
     const seams = [];
@@ -76,7 +81,7 @@ export function autoSeams(layout, { machine, joint = 'backer', avoid = [], cuts 
       const reachTo = x0 + maxLen - (x0 > 0 ? p : 0) - p;
       let found = null;
       for (const ok of [strict, clearAt]) {
-        for (let s = Math.floor(reachTo * 2) / 2; s > x0 + MIN_TILE && found === null; s -= 0.5) if (ok(axis, s)) found = s;
+        for (let sv = Math.floor(reachTo * 2) / 2; sv > x0 + MIN_TILE && found === null; sv -= 0.5) if (ok(axis, sv)) found = sv;
         if (found !== null) break;
       }
       if (found === null) return { seams, error: `No clear place for a seam ${axis === 'x' ? 'across the width' : 'down the height'} between ${Math.round(x0)} and ${Math.round(reachTo)} mm: move a device, turn on passthrough, or pick another machine.` };
@@ -84,27 +89,52 @@ export function autoSeams(layout, { machine, joint = 'backer', avoid = [], cuts 
     }
     return { seams };
   };
-  const widths = (seams, size) => { const b = [0, ...seams, size]; return b.slice(1).map((v, i) => v - b[i] + (i > 0 ? p : 0) + (i < b.length - 2 ? p : 0)); };
-  let best = null;
+  const spans = (seams, size) => { const b = [0, ...seams, size]; return b.slice(1).map((v, i) => v - b[i] + (i > 0 ? p : 0) + (i < b.length - 2 ? p : 0)); };
+  const cands = [];
+  let firstError = null;
+  // rows first: m even rows, then columns as wide as the bed allows for that row height
   for (let m = 1; m <= 6; m++) {
-    let seamsY = [];
-    if (m > 1) {
-      seamsY = evenSeams(m, H, 'y', () => true);
-      if (!seamsY) continue;
-    }
-    const rowH = Math.max(...widths(seamsY, H));
-    const maxW = maxWFor(rowH);
+    const seamsY = m > 1 ? evenSeams(m, H, 'y') : [];
+    if (!seamsY) continue;
+    const maxW = maxAlong(Math.max(...spans(seamsY, H)));
     if (!(maxW > MIN_TILE)) continue;
     const g = greedy(W, 'x', maxW);
-    if (g.error) { if (!best || best.error) best = { seamsX: g.seams, seamsY, error: g.error, tiles: Infinity }; continue; }
+    if (g.error) { firstError ||= g.error; continue; }
     const n = g.seams.length + 1;
-    const even = evenSeams(n, W, 'x', (sx) => widths(sx, W).every((w) => w <= maxW + 1e-6));
-    const seamsX = even || g.seams;
-    const tiles = n * m;
-    if (!best || best.error || tiles < best.tiles) best = { seamsX, seamsY, tiles };
+    const even = n > 1 ? evenSeams(n, W, 'x') : [];
+    const seamsX = even && spans(even, W).every((w) => w <= maxW + 1e-6) ? even : g.seams;
+    cands.push({ seamsX, seamsY });
   }
-  if (!best) return { seamsX: [], seamsY: [], errors: ['No row height fits this bed.'] };
-  return { seamsX: best.seamsX, seamsY: best.seamsY, errors: best.error ? [best.error] : [] };
+  // columns first: n even columns, then rows as tall as the bed allows for that column width
+  for (let n = 1; n <= 12; n++) {
+    const seamsX = n > 1 ? evenSeams(n, W, 'x') : [];
+    if (!seamsX) continue;
+    const maxH = maxAlong(Math.max(...spans(seamsX, W)));
+    if (!(maxH > MIN_TILE)) continue;
+    const g = greedy(H, 'y', maxH);
+    if (g.error) { firstError ||= g.error; continue; }
+    const m = g.seams.length + 1;
+    const even = m > 1 ? evenSeams(m, H, 'y') : [];
+    const seamsY = even && spans(even, H).every((h) => h <= maxH + 1e-6) ? even : g.seams;
+    cands.push({ seamsX, seamsY });
+  }
+  const score = (c) => {
+    const cells = tileCells(layout, c.seamsX, c.seamsY);
+    const ok = cells.every((t) => { const need = tileNeed(t, joint); return fits(need.w, need.h); });
+    return { ...c, ok, tiles: cells.length, seamLength: c.seamsX.length * H + c.seamsY.length * W };
+  };
+  const scored = cands.map(score).filter((c) => c.ok).sort((a, b) => a.tiles - b.tiles || a.seamLength - b.seamLength || a.seamsY.length - b.seamsY.length);
+  if (!scored.length) return { seamsX: [], seamsY: [], errors: [firstError || 'No tile layout fits this bed.'] };
+  const best = scored[0];
+  return { seamsX: best.seamsX, seamsY: best.seamsY, errors: [], tiles: best.tiles, seamLength: best.seamLength };
+}
+
+// How each tile lies on the bed: 'as-is' (the panel's up = away from you on the bed, the feed direction) or
+// 'turned' (a quarter turn), or null when it doesn't fit. Prefers as-is; `locked` forbids turning.
+export function tileOrientation(need, machine, { locked = false } = {}) {
+  const f = fitOnBed(machine, need.w, need.h);
+  if (locked) return f === 'as-is' ? 'as-is' : null;
+  return f;
 }
 
 // Tiles that don't fit the bed. [{ id, need: { w, h } }]
@@ -186,39 +216,56 @@ function roundCorner(pts, cx, cy, r, quadrant) {
   return [...pts.slice(0, i), ...arcs[quadrant], ...pts.slice(i + 1)];
 }
 
-// The closed outline of one tile, clockwise (y down), with joints on its seam sides, the panel's rounded corners
-// and slide-in slots (open notches) along the panel's lower edge.
-export function tileOutline(layout, tile, segments, slots = []) {
+// The closed outline of one tile, clockwise (y down), with joints on its seam sides, the panel's rounded corners,
+// slide-in slots (open notches) along the panel's lower edge, and enclosure tabs on its outer edges.
+//   edgeTabs: [{ edge: 'top' | 'right' | 'bottom' | 'left', u, w, h }] (panelTabs in enclosure.js)
+export function tileOutline(layout, tile, segments, slots = [], edgeTabs = []) {
   const W = layout.panel.width, H = layout.panel.height;
   const seg = (axis, A, B) => segments.find((g) => g.axis === axis && g.A === A && g.B === B);
   const left = tiles(tile, -1, 0), right = tiles(tile, 1, 0), up = tiles(tile, 0, -1), down = tiles(tile, 0, 1);
+  const tabsOn = (edge, lo, hi) => edgeTabs.filter((q) => q.edge === edge && q.u - q.w / 2 > lo + 1e-6 && q.u + q.w / 2 < hi - 1e-6);
   const pts = [];
   // top: left -> right
   if (up) pts.push(...seg('y', up, tile.id).edgeB);
-  else pts.push([tile.x0, tile.y0], [tile.x1, tile.y0]);
+  else {
+    pts.push([tile.x0, tile.y0]);
+    for (const q of tabsOn('top', tile.x0, tile.x1).sort((a, b) => a.u - b.u)) pts.push([q.u - q.w / 2, 0], [q.u - q.w / 2, -q.h], [q.u + q.w / 2, -q.h], [q.u + q.w / 2, 0]);
+    pts.push([tile.x1, tile.y0]);
+  }
   // right: top -> bottom
   if (right) pts.push(...seg('x', tile.id, right).edgeA);
-  else pts.push([tile.x1, tile.y0], [tile.x1, tile.y1]);
+  else {
+    pts.push([tile.x1, tile.y0]);
+    for (const q of tabsOn('right', tile.y0, tile.y1).sort((a, b) => a.u - b.u)) pts.push([W, q.u - q.w / 2], [W + q.h, q.u - q.w / 2], [W + q.h, q.u + q.w / 2], [W, q.u + q.w / 2]);
+    pts.push([tile.x1, tile.y1]);
+  }
   // bottom: right -> left
   if (down) pts.push(...[...seg('y', tile.id, down).edgeA].reverse());
   else {
     pts.push([tile.x1, tile.y1]);
     if (tile.y1 >= H - 1e-6) {
-      for (const s of [...slots].sort((a, b) => b.x - a.x)) {
-        const sx0 = Math.max(s.x, tile.x0), sx1 = Math.min(s.x + s.w, tile.x1);
-        if (sx1 - sx0 < 1e-6) continue;
-        pts.push([sx1, H], [sx1, H - s.depth], [sx0, H - s.depth], [sx0, H]);
+      const feats = [
+        ...slots.map((s) => ({ x: Math.min(s.x + s.w, tile.x1), slot: s })).filter((f) => Math.min(f.slot.x + f.slot.w, tile.x1) - Math.max(f.slot.x, tile.x0) > 1e-6),
+        ...tabsOn('bottom', tile.x0, tile.x1).map((q) => ({ x: q.u + q.w / 2, tab: q })),
+      ].sort((a, b) => b.x - a.x);
+      for (const f of feats) {
+        if (f.slot) { const sx0 = Math.max(f.slot.x, tile.x0), sx1 = Math.min(f.slot.x + f.slot.w, tile.x1); pts.push([sx1, H], [sx1, H - f.slot.depth], [sx0, H - f.slot.depth], [sx0, H]); }
+        else { const q = f.tab; pts.push([q.u + q.w / 2, H], [q.u + q.w / 2, H + q.h], [q.u - q.w / 2, H + q.h], [q.u - q.w / 2, H]); }
       }
     }
     pts.push([tile.x0, tile.y1]);
   }
   // left: bottom -> top
   if (left) pts.push(...[...seg('x', left, tile.id).edgeB].reverse());
-  else pts.push([tile.x0, tile.y1], [tile.x0, tile.y0]);
+  else {
+    pts.push([tile.x0, tile.y1]);
+    for (const q of tabsOn('left', tile.y0, tile.y1).sort((a, b) => b.u - a.u)) pts.push([0, q.u + q.w / 2], [-q.h, q.u + q.w / 2], [-q.h, q.u - q.w / 2], [0, q.u - q.w / 2]);
+    pts.push([tile.x0, tile.y0]);
+  }
   let poly = cleanPoly(pts);
-  const r = layout.panel.radius || 0;
-  poly = roundCorner(poly, 0, 0, r, 'tl'); poly = roundCorner(poly, W, 0, r, 'tr');
-  poly = roundCorner(poly, W, H, r, 'br'); poly = roundCorner(poly, 0, H, r, 'bl');
+  const [rtl, rtr, rbr, rbl] = cornerRadii(layout);
+  poly = roundCorner(poly, 0, 0, rtl, 'tl'); poly = roundCorner(poly, W, 0, rtr, 'tr');
+  poly = roundCorner(poly, W, H, rbr, 'br'); poly = roundCorner(poly, 0, H, rbl, 'bl');
   return poly;
 }
 function tiles(t, dc, dr) {

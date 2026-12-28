@@ -75,6 +75,7 @@ export function laserSVG(layout, { units = 'mm', faceOutlines = false, profiles,
         if (c.slot) { slots.push({ x: sh.x, w: sh.w, depth: layout.panel.height - sh.y }); continue; }
         i += 1;
         if (sh.type === 'circle') circle(cut, `${it.id}-cut-${i}`, sh.cx, sh.cy, sh.r);
+        else if (sh.type === 'poly') cut.push(`<path id="${it.id}-cut-${i}" d="${polyD(sh.pts, n)}"/>`);
         else rect(cut, `${it.id}-cut-${i}`, sh.x, sh.y, sh.w, sh.h, sh.r || 0);
       }
       g.holes.forEach((h, j) => circle(cut, `${it.id}-hole-${j + 1}`, h.cx, h.cy, h.r));

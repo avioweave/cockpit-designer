@@ -129,6 +129,17 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .parts-list li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .parts-list button { min-height: 26px; padding: 2px 8px; }
 .dialog.wide { width: min(900px, calc(100vw - 24px)); }
+#issues-section.has-errors > summary { color: var(--bad); }
+.issue-list { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; line-height: 1.4; }
+.issue-list li { margin: 3px 0; }
+.issue-list .link { all: unset; cursor: pointer; display: block; padding: 3px 6px; border-radius: 4px; }
+.issue-list .link:hover, .issue-list .link:focus-visible { background: rgba(255,255,255,0.06); outline: 1px solid var(--line); }
+.issue-list .err .link { color: var(--bad); border-left: 3px solid var(--bad); }
+.issue-list .wrn .link { color: var(--warn); border-left: 3px solid var(--warn); }
+.row.tight { gap: 10px; margin: 2px 0 6px; }
+.ear-box { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 6px 0; }
+.hinge-view svg { background: #0f1317; }
+.parts-list .check { font-size: 11px; gap: 3px; }
 .measure { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
 .measure .field { grid-template-columns: 110px minmax(0, 1fr); }
 .measure .field.top { align-items: start; }

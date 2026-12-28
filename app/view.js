@@ -9,7 +9,8 @@ import { bbox, unionBox, moveItem, setBox, hitTest, itemsInRect, center } from '
 import { snapMove, snapValue } from './snap.js';
 import { physicalGeometry } from './profiles.js';
 import { drawGauge, aspectOf, controlAt } from './catalog.js';
-import { drawDevice } from './hardware-draw.js';
+import { drawDevice, drawBody } from './hardware-draw.js';
+import { cornerRadii, framePath, enclosureCorners } from './enclosure.js';
 
 const HANDLE = 9;           // handle size, CSS px
 const SNAP_PX = 7;          // how close (CSS px) counts as aiming at a snap line
@@ -84,7 +85,9 @@ export class PanelView {
     ctx.save();
     ctx.translate(this.ox, this.oy);
     drawPanel(ctx, L, s, { state: this.app.state(), profiles: this.app.profiles(), devices: this.app.devices?.(), grid: true, cutLines: this.app.options().cutLines });
+    this.drawBodies(ctx, L, s);
     this.drawOverlay(ctx, L, s);
+    this.drawCornerHandles(ctx, L, s);
     this.drawSelection(ctx, L, s);
     this.drawGuides(ctx, s);
     if (this.marquee) {
@@ -157,6 +160,22 @@ export class PanelView {
           ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 2 * Math.PI); ctx.fill();
         });
       }
+      // each tile's feed arrow: which way it goes into the laser (blue = as drawn, amber = turned, red = too big)
+      for (const t of o.tiles || []) {
+        // in the tile's lower-right corner, where seams leave a lane and devices rarely sit
+        const len = Math.max(6, Math.min(13, t.cell.w * s * 0.12, t.cell.h * s * 0.12));
+        const cx = (t.cell.x + t.cell.w) * s - len - 12, cy = (t.cell.y + t.cell.h) * s - len - 12;
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (t.fit === 'turned') ctx.rotate(Math.PI / 2);
+        ctx.strokeStyle = ctx.fillStyle = !t.fit ? '#ff4040' : t.fit === 'turned' ? '#ffb547' : '#7fbfff';
+        ctx.globalAlpha = 0.9; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, -len); ctx.lineTo(0, len); ctx.stroke();
+        for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, sg * (len + 5)); ctx.lineTo(-5, sg * (len - 3)); ctx.lineTo(5, sg * (len - 3)); ctx.closePath(); ctx.fill(); }
+        if (t.locked) { ctx.beginPath(); ctx.arc(0, 0, 5, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.stroke(); }
+        if (!t.fit) { ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(8, 8); ctx.moveTo(8, -8); ctx.lineTo(-8, 8); ctx.stroke(); }
+        ctx.restore();
+      }
     }
     ctx.strokeStyle = '#ff3030'; ctx.fillStyle = '#ff3030'; ctx.lineWidth = 2; ctx.setLineDash([]);
     for (const w of o.warnings) {
@@ -167,6 +186,65 @@ export class PanelView {
       for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x * s, y * s, 3, 0, 2 * Math.PI); ctx.fill(); }
     }
     ctx.restore();
+  }
+
+  // The body layer: slide-in devices' whole front view (see-through), keep-outs when asked, and collisions in red.
+  drawBodies(ctx, L, s) {
+    const issues = this.app.issues?.() || [];
+    const hit = new Set(issues.filter((q) => q.level === 'error').flatMap((q) => q.ids));
+    const devs = this.app.devices?.();
+    if (this.app.options().bodies !== false) {
+      for (const it of L.items) if (it.kind === 'device') drawBody(ctx, it, devs?.byId[it.device], s, { colliding: hit.has(it.id), web: L.machine?.web });
+      if (this.app.options().keepouts) {
+        ctx.save(); ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
+        for (const it of L.items) {
+          if (it.kind !== 'device' || devs?.byId[it.device]?.kind === 'slide-in') continue;
+          const k = this.app.keepoutOf?.(it);
+          if (!k) continue;
+          ctx.strokeStyle = hit.has(it.id) ? '#ff4040' : 'rgba(170,190,220,0.55)';
+          ctx.strokeRect(k.x * s + 0.5, k.y * s + 0.5, k.w * s, k.h * s);
+        }
+        ctx.restore();
+      }
+    }
+    ctx.save();
+    for (const q of issues) {
+      if (q.level !== 'error' || !q.rect) continue;
+      const r = q.rect;
+      ctx.fillStyle = 'rgba(255,40,40,0.35)'; ctx.strokeStyle = '#ff2a2a'; ctx.lineWidth = 2;
+      ctx.fillRect(r.x * s, r.y * s, r.w * s, r.h * s); ctx.strokeRect(r.x * s + 1, r.y * s + 1, r.w * s - 2, r.h * s - 2);
+      // cross it out so it reads as "not allowed" even in grey-scale
+      ctx.beginPath(); ctx.moveTo(r.x * s, r.y * s); ctx.lineTo((r.x + r.w) * s, (r.y + r.h) * s); ctx.moveTo((r.x + r.w) * s, r.y * s); ctx.lineTo(r.x * s, (r.y + r.h) * s); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Round handles on the enclosure's corners: drag one in to round the corner, out to square it.
+  cornerHandleSpots(L) {
+    if (!L.enclosure?.enabled || !this.app.cornerHandles?.()) return [];
+    const W = L.panel.width, H = L.panel.height, C = enclosureCorners(L);
+    const corners = [[0, 0, 1, 1], [W, 0, -1, 1], [W, H, -1, -1], [0, H, 1, -1]];
+    return C.map((c, i) => {
+      if (!c.exists) return null;
+      const [x, y, dx, dy] = corners[i];
+      const d = c.r * (1 - Math.SQRT1_2) + 10 / this.scale * Math.SQRT1_2;   // the arc's middle, nudged in a little
+      return { i, x: x + dx * d, y: y + dy * d, corner: [x, y], dir: [dx, dy], r: c.r, style: c.style };
+    }).filter(Boolean);
+  }
+
+  drawCornerHandles(ctx, L, s) {
+    for (const h of this.cornerHandleSpots(L)) {
+      const hot = this.drag?.kind === 'corner' && this.drag.i === h.i;
+      ctx.save();
+      ctx.fillStyle = hot ? '#ffd28a' : '#c98a2e'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(h.x * s, h.y * s, 6, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  cornerAt(x, y) {
+    const L = this.app.layout(), tol = 9 / this.scale;
+    return this.cornerHandleSpots(L).find((h) => Math.hypot(h.x - x, h.y - y) <= tol) || null;
   }
 
   // The seam under a panel point (CSS px tolerance), or null: { axis, i }
@@ -248,6 +326,8 @@ export class PanelView {
     // Demo run: a click on a knob, button or switch works it instead of selecting (see controlUnder)
     const ctl = this.controlUnder(x, y);
     if (ctl) { this.app.operate(ctl.item, ctl.hit.control, { delta: ctl.hit.delta, big: e.shiftKey, kind: 'click' }); return; }
+    const corner = this.cornerAt(x, y);
+    if (corner) { this.app.begin(); this.drag = { kind: 'corner', ...corner }; this.render(); return; }
     const seam = this.seamAt(x, y);
     if (seam) { this.app.begin(); this.drag = { kind: 'seam', ...seam }; this.render(); return; }
     const sel = L.items.filter((it) => this.app.selection.has(it.id));
@@ -323,10 +403,11 @@ export class PanelView {
     if (!d) {
       const ctl = this.app.tool() === 'select' ? this.controlUnder(...this.toPanel(e)) : null;
       const [px, py] = this.toPanel(e);
-      const seam = !ctl && this.app.tool() === 'select' ? this.seamAt(px, py) : null;
-      const label = ctl ? `${ctl.hit.control.label || ctl.hit.control.id}: click or scroll` : seam ? 'Tile seam: drag to move it' : '';
+      const corner = !ctl && this.app.tool() === 'select' ? this.cornerAt(px, py) : null;
+      const seam = !ctl && !corner && this.app.tool() === 'select' ? this.seamAt(px, py) : null;
+      const label = ctl ? `${ctl.hit.control.label || ctl.hit.control.id}: click or scroll` : corner ? `Frame corner: drag in to round it (now ${corner.style === 'round' ? `${corner.r} mm` : 'square'})` : seam ? 'Tile seam: drag to move it' : '';
       if (this.canvas.title !== label) this.canvas.title = label;
-      this.canvas.style.cursor = ctl ? 'pointer' : seam ? (seam.axis === 'x' ? 'ew-resize' : 'ns-resize') : this.app.tool() === 'select' ? 'default' : 'crosshair';
+      this.canvas.style.cursor = ctl ? 'pointer' : corner ? 'nwse-resize' : seam ? (seam.axis === 'x' ? 'ew-resize' : 'ns-resize') : this.app.tool() === 'select' ? 'default' : 'crosshair';
       return;
     }
     const [x, y] = this.toPanel(e);
@@ -343,6 +424,15 @@ export class PanelView {
       this.app.changedLive();
     } else if (d.kind === 'resize') {
       this.resizeTo(d, x, y, e);
+      this.app.changedLive();
+    } else if (d.kind === 'corner') {
+      // distance in from the corner along its diagonal -> radius (the arc's middle sits r (1 - 1/sqrt 2) in)
+      const L = this.app.layout();
+      const along = ((x - d.corner[0]) * d.dir[0] + (y - d.corner[1]) * d.dir[1]) * Math.SQRT1_2;
+      const r = Math.max(0, along - 10 / this.scale * Math.SQRT1_2) / (1 - Math.SQRT1_2);
+      const max = Math.min(L.panel.width, L.panel.height) / 2 - 5;
+      const rr = Math.round(Math.min(max, r));
+      L.enclosure.corners[d.i] = rr >= 4 ? { style: 'round', r: rr } : { style: 'hard', r: 0 };
       this.app.changedLive();
     } else if (d.kind === 'seam') {
       const L = this.app.layout();
@@ -398,7 +488,7 @@ export class PanelView {
     this.guides = []; this.spacing = [];
     if (!d) return;
     const [x, y] = this.toPanel(e);
-    if (d.kind === 'move' || d.kind === 'resize' || d.kind === 'seam') {
+    if (d.kind === 'move' || d.kind === 'resize' || d.kind === 'seam' || d.kind === 'corner') {
       if (cancelled) { this.app.undoGesture(); } else this.app.end();
     } else if (d.kind === 'marquee') {
       if (this.marquee && (this.marquee.w > 0.5 || this.marquee.h > 0.5)) {
@@ -419,13 +509,15 @@ export class PanelView {
 export function drawPanel(ctx, L, s, { state = {}, profiles, devices, grid = false, cutLines = false } = {}) {
   const W = L.panel.width * s, H = L.panel.height * s, R = (L.panel.radius || 0) * s;
   ctx.save();
+  void R;
+  drawFrame(ctx, L, s, L.machine?.thickness);
   ctx.fillStyle = L.panel.color || '#20252b';
-  roundRect(ctx, 0, 0, W, H, R); ctx.fill();
+  panelPath(ctx, L, s); ctx.fill();
   ctx.strokeStyle = '#59616a'; ctx.lineWidth = 1; ctx.stroke();
   if (grid && L.grid.show && L.grid.pitch > 0) {
     let step = L.grid.pitch;
     while (step * s < 8) step *= 2;
-    ctx.save(); roundRect(ctx, 0, 0, W, H, R); ctx.clip();
+    ctx.save(); panelPath(ctx, L, s); ctx.clip();
     ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
     ctx.beginPath();
     for (let gx = step; gx < L.panel.width; gx += step) { ctx.moveTo(Math.round(gx * s) + 0.5, 0); ctx.lineTo(Math.round(gx * s) + 0.5, H); }
@@ -454,7 +546,7 @@ export function drawPanel(ctx, L, s, { state = {}, profiles, devices, grid = fal
         ctx.restore();
       }
     } else if (it.kind === 'device') {
-      drawDevice(ctx, it, devices?.byId[it.device], s, { cutLines });
+      drawDevice(ctx, it, devices?.byId[it.device], s, { cutLines, panelColor: L.panel.color || '#20252b', web: L.machine?.web });
     } else if (it.kind === 'text') {
       ctx.save();
       const [cx, cy] = center(it);
@@ -487,7 +579,58 @@ export function drawPanel(ctx, L, s, { state = {}, profiles, devices, grid = fal
   ctx.restore();
 }
 
-export function roundRect(ctx, x, y, w, h, r) {
+export // The panel's outline at s px per mm: a rectangle with each corner's own radius (the enclosure's corners).
+function panelPath(ctx, L, s) {
+  const W = L.panel.width * s, H = L.panel.height * s;
+  const [a, b, c, d] = cornerRadii(L).map((r) => Math.max(0, Math.min(r * s, W / 2, H / 2)));
+  ctx.beginPath();
+  ctx.moveTo(a, 0); ctx.lineTo(W - b, 0); if (b) ctx.arcTo(W, 0, W, b, b);
+  ctx.lineTo(W, H - c); if (c) ctx.arcTo(W, H, W - c, H, c);
+  ctx.lineTo(d, H); if (d) ctx.arcTo(0, H, 0, H - d, d);
+  ctx.lineTo(0, a); if (a) ctx.arcTo(0, 0, a, 0, a);
+  ctx.closePath();
+}
+
+// The enclosure's frame seen from the front: walls round the panel (drawn at least 4 px thick so they show), and
+// on each kerf-bent corner its slit rows as short orange ticks across the wall: the living hinge.
+export function drawFrame(ctx, L, s, thickness = 3.175) {
+  if (!L.enclosure?.enabled) return;
+  const path = framePath(L, thickness);
+  const wpx = Math.max(4, thickness * s);
+  ctx.save();
+  ctx.lineCap = 'butt';
+  for (const g of path) {
+    if (g.type === 'line') {
+      ctx.strokeStyle = '#8b7a52'; ctx.lineWidth = wpx;
+      ctx.beginPath(); ctx.moveTo(g.from[0] * s, g.from[1] * s); ctx.lineTo(g.to[0] * s, g.to[1] * s); ctx.stroke();
+    } else if (g.type === 'arc') {
+      ctx.strokeStyle = L.enclosure.curve === 'ribs' ? '#a08a5a' : '#c98a2e'; ctx.lineWidth = L.enclosure.curve === 'ribs' ? wpx * 2.2 : wpx;
+      ctx.beginPath(); ctx.arc(g.c[0] * s, g.c[1] * s, g.r * s, g.a0, g.a1); ctx.stroke();
+      if (L.enclosure.curve !== 'ribs') {
+        // the hinge: one tick per slit row (every other row drawn when they crowd)
+        const pitch = Math.max(1.5, Math.min(2 * thickness, g.r / 30));
+        const rows = Math.ceil(g.len / pitch);
+        const every = Math.max(1, Math.ceil(3 / (pitch * s)));
+        ctx.strokeStyle = '#2a1a05'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i <= rows; i += every) {
+          const a = g.a0 + ((g.a1 - g.a0) * i) / rows, cs = Math.cos(a), sn = Math.sin(a);
+          ctx.moveTo((g.c[0] + cs * (g.r - wpx / s / 2)) * s, (g.c[1] + sn * (g.r - wpx / s / 2)) * s);
+          ctx.lineTo((g.c[0] + cs * (g.r + wpx / s / 2)) * s, (g.c[1] + sn * (g.r + wpx / s / 2)) * s);
+        }
+        ctx.stroke();
+      }
+    } else if (g.kind === 'hard') {
+      // a finger joint: a small square at the corner
+      const W = L.panel.width, H = L.panel.height, t = thickness;
+      const at = [[-t, -t], [W, -t], [W, H], [-t, H]][g.corner];
+      ctx.fillStyle = '#6e603f'; ctx.fillRect(at[0] * s - (wpx - t * s) / 2, at[1] * s - (wpx - t * s) / 2, Math.max(wpx, t * s), Math.max(wpx, t * s));
+    }
+  }
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + r, y);

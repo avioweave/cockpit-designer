@@ -17,9 +17,9 @@ go over the top.
 
 **Live designer:** https://lewismoten.github.io/avioweave-cockpit-designer/ (any current browser; nothing to install)
 
-> Status: 0.3.0. 7 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
+> Status: 0.4.0. 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
 > working knobs and switches during Demo run, 15 vehicle presets and a full-width hardware sample, tiling with four
-> joint styles, a glareshield, laser SVG, nested sheets and an assembly guide, a 3D view, save and load in the
+> joint styles and tiles turned to fit, device bodies with collision checks, a base and frame with kerf-bent corners, a glareshield, laser SVG, nested sheets and an assembly guide, a 3D view, save and load in the
 > browser. Tested with unit tests and a headless Chromium test (see Tests). It draws pictures of instruments for
 > games, simulators and panel making; it is **not** for real navigation. **Some hardware sizes are estimates (drawn
 > hatched): measure your devices, and check every cutout against your real parts, before you cut.**
@@ -82,10 +82,11 @@ cuts. Select it to see where each number comes from, and how much room its body 
 
 | Device | Fits the panel how | Size on the panel (mm) | Screw holes | Sizes from |
 | --- | --- | --- | --- | --- |
-| Instrument display panel | faceplate, in front (body through one opening) or behind (screen window, knob and button holes) | 94 x 85 | 4 x 4.5 mm, 85 x 76 mm apart | maker's 1:1 template; *front* adds the stand hinge clearance, an **estimate** |
-| Radio panel | faceplate, in front or behind | 283 x 85.1 | 4 x 4.5 mm, 274 x 76 mm apart | maker's 1:1 template (front and side views: 261 x 79 mm rear body) |
-| Autopilot panel | faceplate, in front | 282 x 84 | as the radio panel | maker's technical specifications, plus the maker's note that the radio panel's mounting sizes apply |
-| Switch panel | faceplate, in front | 282 x 84 | as the radio panel | as the autopilot panel |
+| Instrument display panel | **open face with screw ears** (default), in front (body through one opening) or behind (screen window, knob and button holes) | 94 x 85 | 4 x 4.5 mm, 85 x 76 mm apart | maker's 1:1 template; *front* adds the stand hinge clearance, an **estimate** |
+| Radio panel | open face with screw ears (default), in front or behind | 283 x 85.1 | 4 x 4.5 mm, 274 x 76 mm apart | maker's 1:1 template (front and side views: 261 x 79 mm rear body) |
+| Autopilot panel | open face with screw ears (default) or in front | 282 x 84 | as the radio panel | maker's technical specifications, plus the maker's note that the radio panel's mounting sizes apply |
+| Switch panel | open face with screw ears (default) or in front | 282 x 84 | as the radio panel | as the autopilot panel |
+| Single knob controller | screwed onto the panel face (default), the same with its USB cable through the panel, or behind the panel with the knobs through one hole | 24.1 x 61.38 base | 4 x 2.4 mm pilot holes for the supplied M2.9 self-tapping screws, 15.57 x 54.88 mm apart | maker's dimension drawing (holes, base); the base width is scaled from it; the knob hole, USB hole and depth behind are **estimates** |
 | Throttle quadrant | slides in from the panel's lower edge | 279 x 160 slot | none | maker's overall size (273 mm wide, 382 mm deep); the slot height is an **estimate** |
 | Yoke | slides in from the panel's lower edge | 279 x 150 slot | none | maker's overall size (273 mm wide, 410 mm deep); the slot height is an **estimate** |
 | HOTAS throttle | slides in from the panel's lower edge | 231 x 120 slot | none | a retail listing's size: an **estimate** |
@@ -100,6 +101,39 @@ Rules the designer keeps:
 - A **slide-in** device cuts a U-shaped slot open at the panel's lower edge, so it always sits on that edge (moving
   it up or down does nothing; it does not turn).
 - The rudder pedals are not here: they don't mount on a panel.
+
+### Open face with screw ears
+
+How the owner's own dashboard is built: **one big opening over the device's whole face**, so every button, knob and
+screen stays reachable, with small **round ears** reaching into the opening where the screws go, each with its
+screw hole at the center. The device sits behind the panel and is screwed on through the ears. The cut is one closed
+outline (the face rectangle plus the margin, with a round bite of panel left at each screw), so the laser follows it
+in one pass; a screw far from any edge gets a tongue from the nearest edge.
+
+Select the device to set:
+
+- **Ear radius**: automatic is 2.5 x the hole's radius, raised so at least one **minimum web** of wood is left round
+  the hole (with a 4.5 mm hole and a 6 mm web that is 8.25 mm). A smaller value you type is raised the same way.
+- **Screw hole**: 4.5 mm, clearance for M4.
+- **Face margin**: 1 mm all round the face.
+
+*Faceplate behind the panel* (a window for each screen and a hole for each knob or button) and *in front* remain as
+choices under *How it is fitted*. The ears show in 2D (panel-colored over the faceplate's corners), in 3D and in the
+laser SVG.
+
+![The radio panel's open-face cutout in the laser SVG: one outline with a round ear and screw hole at each corner](docs/screw-ears-svg.png)
+
+### Device bodies and collisions
+
+A slide-in device (yoke, throttle quadrant, HOTAS throttle) stands on the table in front of the panel, and its body
+rises well above its slot. The 2D view draws that whole front view as a **see-through body** over the panel (from the
+maker's overall height; hatched where it is an estimate), so you see what it covers. *Room behind* (under Issues)
+also outlines the room each faceplate needs behind the panel.
+
+**Issues** (top of the right side) lists every **collision**: a body or room-behind box overlapping a gauge, a
+cutout, another device, the glareshield, or the frame, base, back brace or ribs. Collisions are red and crossed out
+on the panel; click one to select the items. They block the laser files until fixed, unless you tick *Export anyway*
+in the export dialog. Minimum-web warnings are listed there too.
 
 Sources:
 
@@ -121,6 +155,10 @@ Sources:
   https://eu.flyhoneycomb.com/fr/products/bravo-throttle-quadrant.
 - HOTAS throttle: a retail listing (225 x 185 x 170 mm),
   https://www.redcorp.com/en/product/game-controller/logitech/g-saitek-pro-flight-x56-rhino-945-000059/31907734.
+- Single knob controller: the maker's mounting page and dimension drawing (four 3.00 mm holes 15.57 x 54.88 mm
+  apart, a 61.38 mm base, 22.25 mm body, four M2.9 x 9.5 self-tapping screws supplied for a wooden panel),
+  https://docs.siminnovations.com/knobster/mounting and https://docs.siminnovations.com/knobster/dimensions.pdf.
+  The panel gets 2.4 mm pilot holes for those screws; the knob stack size and USB plug hole are estimates.
 
 ### Measure it
 
@@ -172,6 +210,12 @@ yours to set after a test cut.
   - *Finger joint* (12 mm fingers, 8 mm deep).
   Tabs only go where they stay one web away from every hole; next to a slot they point into the other tile. Where a
   seam has no room for any, it is a plain butt joint and the export says so.
+- **Turning to fit**: a tile or part may lie on the bed a quarter turn round. *Split to fit bed* picks, for each tile,
+  the way that needs the fewest tiles and then the shortest seams (a 500 x 300 mm panel is 4 tiles as drawn, 2 when
+  the halves turn). The nester turns parts 0 or 90 degrees to pack fewer sheets (a half turn never changes a box).
+  Each tile shows a **feed arrow** on the panel: blue as drawn, amber turned, red too big; with *Passthrough* the
+  arrow is the feed direction. Text and part numbers turn with the part, so they read the same on the wood.
+  **Lock** a part (export dialog, *Parts one by one*) to keep it as drawn: for grain direction or engraving.
 - Every tile and strip has its **part number** engraved (A1, B1, ... by column and row; S1 strips; K1 keys; W wall
   parts) and an arrow for each neighbor (`A2 -> joins B2`), on a blue **LABEL** layer: engrave it lightly, or set it
   to ignore.
@@ -189,6 +233,24 @@ A radius under 6 x the material thickness gets a warning. Tabs on the fascia, si
 
 ![The glareshield seen from above in the side pane: the hood outline, its curves and the LED channel](docs/glareshield-top.png)
 
+## Base and frame
+
+*Base and frame* (right side) builds a box for the whole dashboard:
+
+- **Frame**: walls all round the panel, as deep as you set, with an optional **top lip**. Each corner is **hard** (a
+  real finger joint, drawn kerf/2 outward so the fingers mate after cutting) or **round**: drag the orange handle on
+  the panel's corner, or type a radius. A round corner is cut as a **kerf-bent strip** (rows of staggered slits whose
+  zone is exactly the arc length, centerline radius x angle, so flat sheet bends to it) or as **ring stacks**. The
+  slits show as ticks in 2D, as lines in 3D, and in the pane's flat view of the strip.
+- **Bottom**: a **base** plate on the table, a bottom lip, or nothing. Walls and the panel join it with tab and slot.
+- **Back**: none, a **back brace** across the walls, or **ribs** placed between the devices.
+- **Tilt**: the panel leans back; the side walls' lower ends are cut on the slant to sit flat on the base.
+
+Every frame part (E numbers) is split to the bed with splice plates, turned to fit, numbered, and listed in the
+assembly guide, whose steps go base, walls, panel, glareshield.
+
+![The home cockpit in its enclosure in 3D: walls with kerf-bent top corners, base, the panel leaning back](docs/enclosure-3d.png)
+
 ## Exports for large panels
 
 *Export...* > *Tiles, parts and assembly guide*:
@@ -204,8 +266,10 @@ A radius under 6 x the material thickness gets a warning. Tabs on the fascia, si
 
 ## 3D view
 
-**3D** in the header (or *3D view...* under Glareshield) shows the panel with its holes, the gauges and devices on
-it, grey boxes for the room their bodies need behind it, and the glareshield with its LED light. Drag to turn it,
+**3D** in the header (or *3D view...* under Glareshield or Base and frame) shows the panel with its holes and screw
+ears, the gauges and devices on it, grey boxes for the room their bodies need behind it, the slide-in devices standing
+on the table, the glareshield with its LED light, and the whole enclosure: walls with their hinge slits, base, brace
+or ribs, leaning back at the tilt. Drag to turn it,
 scroll to zoom. three.js (vendored, MIT) loads only when you open it.
 
 ![The home cockpit in 3D: the hood and its LED strip over the panel](docs/glareshield-3d.png)
@@ -319,7 +383,7 @@ Browser storage belongs to this browser on this computer; export a backup to kee
 
 ```json
 {
-  "format": "avioweave-cockpit-layout", "version": 2,
+  "format": "avioweave-cockpit-layout", "version": 3,
   "name": "My panel", "units": "in",
   "panel": { "width": 304.8, "height": 177.8, "radius": 6.35, "color": "#20252b" },
   "grid": { "pitch": 6.35, "show": true, "snap": true },
@@ -328,16 +392,19 @@ Browser storage belongs to this browser on this computer; export a backup to kee
     { "id": "t1", "kind": "text", "text": "MASTER", "x": 12.7, "y": 100, "w": 30, "h": 6, "size": 4, "align": "center", "font": "sans-serif", "rot": 0 },
     { "id": "l1", "kind": "line", "x1": 12.7, "y1": 108, "x2": 95, "y2": 108, "width": 0.5 },
     { "id": "r1", "kind": "rect", "x": 120, "y": 20, "w": 30, "h": 15, "rot": 0, "width": 0.5, "radius": 1, "layer": "cut" },
-    { "id": "d1", "kind": "device", "device": "radio-panel", "mount": "front", "x": 160, "y": 20, "w": 283, "h": 85.1, "rot": 0 }
+    { "id": "d1", "kind": "device", "device": "radio-panel", "mount": "open", "ears": { "hole": 4.5, "margin": 1 }, "x": 160, "y": 20, "w": 283, "h": 85.1, "rot": 0 }
   ],
   "machine": { "preset": "hobby-pro", "materialW": 508, "materialH": 457.2, "cutW": 495.3, "cutH": 279.4, "margin": 6, "thickness": 3.175, "kerf": 0.2, "web": 6, "passthrough": false },
-  "tiling": { "joint": "puzzle", "seamsX": [324.7], "seamsY": [], "fit": 0 },
+  "tiling": { "joint": "puzzle", "seamsX": [324.7], "seamsY": [], "fit": 0, "locked": ["A1"] },
+  "enclosure": { "enabled": true, "depth": 100, "setback": 6, "top": true, "bottom": "base", "baseDepth": 220, "tilt": 10, "corners": [{ "style": "round", "r": 40 }, { "style": "round", "r": 40 }, { "style": "hard", "r": 0 }, { "style": "hard", "r": 0 }], "curve": "kerf", "back": "brace", "braceH": 60 },
   "wall": { "enabled": false, "height": 50, "depth": 110, "points": [{ "x": 0, "z": 110, "smooth": false, "r": 0 }, { "x": 1016, "z": 110, "smooth": false, "r": 0 }], "curve": "kerf", "corner": "tabs", "led": { "enabled": true, "width": 10, "ledge": 14, "holeX": 30, "holeD": 8 } }
 }
 ```
 
 Every length is in **millimeters**, whatever `units` says (that is only what the page shows). `rot` is 0, 90, 180 or
-270. `profile` is a cutout profile id or `null`. `options` go over the gauge's defaults, as in the cockpit library.
+270. `profile` is a cutout profile id or `null`. `mount` is `open` (screw ears), `front`, `behind`, `surface`,
+`cable` or `slide`; `ears.r` is set only when you override the automatic ear radius. `tiling.locked` lists part
+numbers that never turn on the bed. Corners run top-left, top-right, bottom-right, bottom-left. `options` go over the gauge's defaults, as in the cockpit library.
 A `device` item names a Your hardware device and how it is fitted (`front`, `behind` or `slide`). `machine`,
 `tiling` and `wall` are new in version 2; version 1 files load with the defaults.
 [`examples/`](examples/) has two complete layouts.
@@ -427,7 +494,8 @@ Then run the tests.
 
 ```sh
 npm test       # unit tests: snapping, undo/redo, model, laser SVG, profiles, storage, presets, gauges, catalog,
-               # hardware profiles, web check, tiling, joints (kerf and fit), glareshield, part exports, repository checks
+               # hardware profiles, web check, tiling, joints (kerf and fit), glareshield, part exports, repository checks,
+               # rotation, collisions, screw ears, the knob controller, the enclosure (test/v040.test.mjs)
 ```
 
 The browser test drives the real page in headless Chromium (Playwright): drag a gauge from the list, grid and edge

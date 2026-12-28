@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0
+
+Answers the owner's first build: boards turn to fit the bed, device bodies show (and collide) in 2D, a base and
+frame go round the dashboard, open-face cutouts with screw ears, and the single knob controller.
+
+- **Rotation**: *Split to fit bed* picks, per tile, as drawn or a quarter turn, for the fewest tiles and then the
+  shortest seams, still honoring the web and cutout clearance. The nester turns parts 0/90 degrees to pack fewer
+  sheets. Feed arrows on every tile (blue as drawn, amber turned, red too big; the passthrough feed direction
+  labeled); text and labels turn with their part; a per-part **lock rotation** toggle in the export dialog.
+- **Device bodies**: the yoke, throttle quadrant and HOTAS throttle draw their whole front view (shaft housing, lever
+  tops) as a see-through body layer over the panel, from the maker's overall heights; faceplates can outline their
+  room behind. **Issues** pane: collisions of bodies and keep-outs with gauges, cutouts, devices, the glareshield and
+  the enclosure, shown red on the panel; they block the laser files unless *Export anyway* is ticked. The home cockpit
+  sample was rearranged so nothing collides.
+- **Base and frame**: perimeter walls with an optional top lip, hard corners (finger joints) or round corners
+  (kerf-bent strips with the slit zone equal to the arc length, or ring stacks) dragged from handles on the panel; a
+  base plate, a bottom lip or nothing; a back brace or ribs placed between devices; a tilt with the side walls cut on
+  the slant; tab-and-slot joints to the base and panel. All of it split, turned, numbered and in the guide, whose steps
+  now go base, walls, panel, glareshield. The 3D view shows the whole enclosure and its hinge slits.
+- **Open face with screw ears**: the default mount for the instrument display, radio, autopilot and switch panels.
+  One opening over the whole face, with round ears reaching in at each screw (template positions); settings for the
+  ear radius (2.5 x the hole radius, raised to keep the minimum web), the hole (4.5 mm, M4 clearance) and the face
+  margin (1 mm). Shown in 2D, 3D and the laser SVG; *behind the panel* stays a choice.
+- **Single knob controller** in Your hardware: the maker's dimension drawing for the base and its four screw holes
+  (2.4 mm pilot holes for the supplied M2.9 self-tapping screws); surface, cable-through and behind mounts; the knob
+  hole, USB hole and depth behind hatched as estimates.
+- Layout files are format 3 (enclosure, rotation locks, ear settings); format 1 and 2 files still load, keeping
+  their saved mounts.
+- Tests: 143 unit tests (17 new for rotation, collisions, ears, the knob, the enclosure) and 76 browser checks.
+
 ## 0.3.0
 
 Physical hardware becomes the main thing you lay out, and a panel bigger than the laser bed can be cut in tiles.

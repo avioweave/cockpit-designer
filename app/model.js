@@ -18,17 +18,20 @@
 // Version 2 (designer 0.3.0) adds devices and three project settings (version 1 files still load):
 //   machine: the laser and material (machine.js)     tiling: { joint, seamsX, seamsY, fit } (tiling.js)
 //   wall:    the glareshield (wall.js)
+// Version 3 (designer 0.4.0) adds `enclosure` (enclosure.js: frame, base, back, tilt), `tiling.locked` (part ids
+// whose rotation is locked, e.g. for grain or engraving) and per-device `ears` ({ r, hole, margin }).
 
 import { MM_PER_IN } from './units.js';
 import { defaultMachine } from './machine.js';
 import { defaultWall } from './wall.js';
+import { defaultEnclosure } from './enclosure.js';
 import { DEVICE_PROFILES, deviceSize, defaultMount } from './hardware.js';
 
 export const FORMAT = 'avioweave-cockpit-layout';
-export const VERSION = 2;
+export const VERSION = 3;
 export const KINDS = ['gauge', 'text', 'line', 'rect', 'device'];
 export const JOINT_IDS = ['backer', 'puzzle', 'bowtie', 'finger'];
-export const defaultTiling = () => ({ joint: 'backer', seamsX: [], seamsY: [], fit: 0 });
+export const defaultTiling = () => ({ joint: 'backer', seamsX: [], seamsY: [], fit: 0, locked: [] });
 export const ROTATIONS = [0, 90, 180, 270];
 
 export class LayoutError extends Error {
@@ -46,7 +49,8 @@ export function createLayout(over = {}) {
     machine: { ...defaultMachine(), ...(over.machine || {}) },
     tiling: { ...defaultTiling(), ...(over.tiling || {}) },
     wall: over.wall ? clone(over.wall) : defaultWall(over.panel?.width ?? 12 * MM_PER_IN),
-    ...withoutKeys(over, ['panel', 'grid', 'items', 'machine', 'tiling', 'wall']),
+    enclosure: { ...defaultEnclosure(), ...(over.enclosure ? clone(over.enclosure) : {}) },
+    ...withoutKeys(over, ['panel', 'grid', 'items', 'machine', 'tiling', 'wall', 'enclosure']),
     items: (over.items || []).map((it) => ({ ...it })),
   };
 }
@@ -189,6 +193,7 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
     tiling: obj.tiling || {},
     wall: obj.wall && typeof obj.wall === 'object' ? obj.wall : undefined,
     machine: obj.machine || {},
+    enclosure: obj.enclosure && typeof obj.enclosure === 'object' ? obj.enclosure : undefined,
   });
   for (const k of ['width', 'height']) {
     if (!finite(out.panel[k]) || out.panel[k] < 10 || out.panel[k] > 3000) throw new LayoutError(`Panel ${k} must be between 10 mm and 3 m.`);
@@ -203,6 +208,16 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
   if (!JOINT_IDS.includes(out.tiling.joint)) out.tiling.joint = 'backer';
   for (const k of ['seamsX', 'seamsY']) out.tiling[k] = Array.isArray(out.tiling[k]) ? out.tiling[k].filter(finite) : [];
   if (!finite(out.tiling.fit) || out.tiling.fit < 0) out.tiling.fit = 0;
+  out.tiling.locked = Array.isArray(out.tiling.locked) ? out.tiling.locked.filter((v) => typeof v === 'string') : [];
+  const de = defaultEnclosure(), e = out.enclosure;
+  for (const k of ['depth', 'setback', 'baseDepth', 'braceH']) if (!finite(e[k]) || e[k] < 0) e[k] = de[k];
+  if (!(e.depth > 10)) e.depth = de.depth;
+  e.tilt = finite(e.tilt) ? Math.max(0, Math.min(45, e.tilt)) : 0;
+  e.enabled = !!e.enabled; e.top = e.top !== false;
+  if (!['none', 'lip', 'base'].includes(e.bottom)) e.bottom = de.bottom;
+  if (!['kerf', 'ribs'].includes(e.curve)) e.curve = 'kerf';
+  if (!['none', 'brace', 'ribs'].includes(e.back)) e.back = de.back;
+  e.corners = [0, 1, 2, 3].map((i) => { const c = Array.isArray(e.corners) ? e.corners[i] : null; return { style: c?.style === 'round' ? 'round' : 'hard', r: finite(c?.r) && c.r >= 0 ? c.r : 0 }; });
   const dw = defaultWall(out.panel.width);
   out.wall = { ...dw, ...out.wall, led: { ...dw.led, ...(out.wall.led || {}) } };
   if (!Array.isArray(out.wall.points) || out.wall.points.length < 2 || !out.wall.points.every((p) => p && finite(p.x) && finite(p.z))) out.wall.points = dw.points;
@@ -244,7 +259,8 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
     if (it.kind === 'rect' && !['engrave', 'cut'].includes(it.layer)) it.layer = 'engrave';
     if (it.kind === 'device') {
       if (typeof it.device !== 'string' || !it.device) throw new LayoutError(`${where}: a device needs a device id.`);
-      if (!['front', 'behind', 'slide'].includes(it.mount)) it.mount = 'front';
+      if (typeof it.mount !== 'string' || !it.mount) it.mount = 'open';
+      if (it.ears !== undefined && (typeof it.ears !== 'object' || it.ears === null)) delete it.ears;
     }
     out.items.push(it);
   });

@@ -16,7 +16,7 @@ export function collectCuts(layout, { profiles, devices } = {}) {
       out.push({ item: it, id: it.id, kind: 'cut', label: 'cutout', shape: c.shape === 'circle' ? { type: 'circle', cx: c.cx, cy: c.cy, r: c.r } : { type: 'rect', x: c.x, y: c.y, w: c.w, h: c.h, r: c.r } });
       for (const h of g.holes) out.push({ item: it, id: it.id, kind: 'hole', label: 'screw hole', shape: { type: 'circle', cx: h.cx, cy: h.cy, r: h.r } });
     } else if (it.kind === 'device' && devices?.byId[it.device]) {
-      const g = deviceGeometry(it, devices.byId[it.device]);
+      const g = deviceGeometry(it, devices.byId[it.device], { web: layout.machine?.web });
       for (const c of g.cuts) out.push({ item: it, id: it.id, kind: c.slot ? 'slot' : 'cut', label: c.label, shape: c.shape, unverified: g.unverified.includes(c.label) || (c.slot && g.unverified.includes('slot depth')) });
       for (const h of g.holes) out.push({ item: it, id: it.id, kind: 'hole', label: 'screw hole', shape: h, unverified: g.unverified.includes('screw holes') });
     } else if (it.kind === 'rect' && it.layer === 'cut') {
@@ -28,11 +28,20 @@ export function collectCuts(layout, { profiles, devices } = {}) {
 
 // Areas a seam should stay out of: the whole face of each physical item (so no joint hides under a faceplate),
 // grown by the web. Screen-only gauges, text and lines don't count (they are only engraved or not there at all).
+// (A device's cuts can reach past its face, like the open-face opening's margin: the box covers both.)
 export function avoidBoxes(layout, { profiles, devices } = {}) {
   const out = [];
   for (const it of layout.items) {
     if ((it.kind === 'gauge' && it.profile && profiles?.byId[it.profile]) || (it.kind === 'device' && devices?.byId[it.device]) || (it.kind === 'rect' && it.layer === 'cut')) {
-      out.push({ id: it.id, shape: { type: 'rect', x: it.x, y: it.y, w: it.w, h: it.h } });
+      let x0 = it.x, y0 = it.y, x1 = it.x + it.w, y1 = it.y + it.h;
+      if (it.kind === 'device') {
+        for (const c of deviceGeometry(it, devices.byId[it.device], { web: layout.machine?.web }).cuts) {
+          if (c.slot) continue;
+          const r = rectOf(c.shape);
+          x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
+        }
+      }
+      out.push({ id: it.id, shape: { type: 'rect', x: x0, y: y0, w: x1 - x0, h: y1 - y0 } });
     }
   }
   return out;

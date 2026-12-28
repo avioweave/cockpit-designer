@@ -3,11 +3,29 @@
 // Shapes used for cut checking:
 //   { type: 'rect', x, y, w, h, r }      r = corner radius (ignored for distances: conservative)
 //   { type: 'circle', cx, cy, r }
+//   { type: 'poly', pts: [[x, y], ...] }   a closed outline (gaps use its bounding box: conservative)
 
 export const EPS = 1e-9;
 export const r3 = (v) => Math.round(v * 1000) / 1000;
 
-export const rectOf = (s) => (s.type === 'circle' ? { x: s.cx - s.r, y: s.cy - s.r, w: 2 * s.r, h: 2 * s.r } : { x: s.x, y: s.y, w: s.w, h: s.h });
+export const rectOf = (s) => (s.type === 'circle' ? { x: s.cx - s.r, y: s.cy - s.r, w: 2 * s.r, h: 2 * s.r } : s.type === 'poly' ? polyBounds(s.pts) : { x: s.x, y: s.y, w: s.w, h: s.h });
+
+// Distance from a point to a segment, and to a closed polygon's outline.
+export function segDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / L)) : 0;
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+export function polyEdgeDist(pts, x, y) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; best = Math.min(best, segDist(x, y, x1, y1, x2, y2)); }
+  return best;
+}
+// Overlap of two rectangles { x, y, w, h } as a rectangle, or null.
+export function rectOverlap(a, b) {
+  const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
+  return x1 - x0 > 1e-6 && y1 - y0 > 1e-6 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
 
 // Gap between two shapes (0 when they touch or overlap).
 export function shapeGap(a, b) {

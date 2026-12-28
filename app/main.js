@@ -23,7 +23,10 @@ import { PanelView } from './view.js';
 import { panelPNG, panelSVG } from './picture.js';
 import { toMM, show, nudgeStep, MM_PER_IN } from './units.js';
 import { VERSION } from './version.js';
-import { buildDevices, deviceGeometry, deviceSize, defaultMount, mountsOf, MOUNT_LABEL, KIND_LABEL, sourcesUsed, statusOf, profileFromForm, deviceProblems } from './hardware.js';
+import { buildDevices, deviceGeometry, deviceSize, defaultMount, mountsOf, MOUNT_LABEL, KIND_LABEL, sourcesUsed, statusOf, profileFromForm, deviceProblems, EAR_DEFAULTS, earRadius } from './hardware.js';
+import { collisions, placeRibs } from './collide.js';
+import { enclosureParts, enclosureCorners, CORNER_NAMES, slantU } from './enclosure.js';
+import { tileNeed, tileOrientation } from './tiling.js';
 import { drawDevice } from './hardware-draw.js';
 import { MACHINE_PRESETS, MACHINE_SOURCES, applyPreset, usable, passthroughOn } from './machine.js';
 import { collectCuts, avoidBoxes, checkClearance } from './cuts.js';
@@ -51,14 +54,15 @@ let profiles = buildProfiles();
 let profileProblems = [];
 let devices = buildDevices();
 let fileDevices = [];
-let overlay = { warnings: [], showTiles: true };
+let overlay = { warnings: [], showTiles: true, tiles: [], issues: [] };
+let exportOverride = false;
 let store = null;
 let savedId = null, savedSnap = null;
 let savedList = [];
 let pendingDelete = null;
 let clipboard = null;
 let lastNudge = 0;
-const prefs = { snapObjects: true, cutLines: true, demo: true, level: 0.5, laserUnits: 'mm', faceOutlines: false, showTiles: true, ...(ls.get(LS_PREFS) || {}) };
+const prefs = { snapObjects: true, cutLines: true, demo: true, level: 0.5, laserUnits: 'mm', faceOutlines: false, showTiles: true, bodies: true, keepouts: false, ...(ls.get(LS_PREFS) || {}) };
 let simT = 0;
 let gaugeState = { ...DEFAULT_STATE };
 // What you set with knobs, buttons and switches during Demo run. Laid over the pretend numbers, so a heading bug
@@ -84,7 +88,9 @@ const app = {
   changedLive() { computeOverlay(); describeSelection(); },
   devices: () => devices,
   overlay: () => overlay,
-  keepoutOf: (it) => (devices.byId[it.device] ? deviceGeometry(it, devices.byId[it.device]).keepout : null),
+  issues: () => overlay.issues,
+  cornerHandles: () => !!layout.enclosure?.enabled,
+  keepoutOf: (it) => (devices.byId[it.device] ? deviceGeometry(it, devices.byId[it.device], { web: layout.machine.web }).keepout : null),
   dropDevice(id, x, y) { addDevice(id, { x, y }); },
   constrain(items) { keepSlidesDown(items); },
   // extra snap targets while moving physical things: every other physical item grown by the minimum web, so an
@@ -122,9 +128,22 @@ const turnable = (it) => !isSlide(it);
 function keepSlidesDown(items) { for (const it of items) if (isSlide(it)) it.y = layout.panel.height - it.h; }
 
 // The red minimum-web warnings and the seams shown on the canvas.
+// The red minimum-web warnings, the seams and each tile's way on the bed, and the collisions.
 function computeOverlay() {
   const cuts = collectCuts(layout, { profiles, devices });
-  overlay = { showTiles: prefs.showTiles, warnings: checkClearance(layout, cuts, { web: layout.machine.web, seamsX: layout.tiling.seamsX, seamsY: layout.tiling.seamsY }) };
+  const m = layout.machine, locked = new Set(layout.tiling.locked || []);
+  const cells = tileCells(layout, layout.tiling.seamsX, layout.tiling.seamsY);
+  const reach = layout.enclosure?.enabled ? m.thickness + m.kerf : 0;
+  const id = (t) => (cells.length > 1 ? t.id : 'P1');
+  const tiles = cells.map((t) => {
+    const need = tileNeed(t, layout.tiling.joint);
+    const edges = (t.col === 0) + (t.col === t.cols - 1), edgesY = (t.row === 0) + (t.row === t.rows - 1);
+    const full = { w: need.w + reach * edges, h: need.h + reach * edgesY };
+    return { id: id(t), cell: { x: t.x0, y: t.y0, w: t.x1 - t.x0, h: t.y1 - t.y0 }, need: full, locked: locked.has(id(t)), fit: tileOrientation(full, m, { locked: locked.has(id(t)) }) };
+  });
+  const ribs = layout.enclosure?.enabled && layout.enclosure.back === 'ribs' ? placeRibs(layout, { profiles, devices, web: m.web, thickness: m.thickness }).xs : [];
+  const issues = collisions(layout, { profiles, devices, web: m.web, thickness: m.thickness, ribs });
+  overlay = { showTiles: prefs.showTiles, tiles, issues, warnings: checkClearance(layout, cuts, { web: m.web, seamsX: layout.tiling.seamsX, seamsY: layout.tiling.seamsY }) };
 }
 
 function changed({ props = true } = {}) {
@@ -374,11 +393,114 @@ function actionRow() {
 }
 
 function renderProps() {
+  renderIssues();
   renderSelection();
   renderPanelProps();
   renderLaserProps();
   renderWallProps();
+  renderEnclosureProps();
   renderSaved();
+}
+
+// ---- issues: collisions (errors, they block the laser files) and warnings, each one clickable
+function renderIssues() {
+  const body = $('issues-body');
+  body.replaceChildren();
+  const errs = overlay.issues.filter((q) => q.level === 'error');
+  const warns = overlay.warnings;
+  const sum = $('issues-sum');
+  sum.textContent = errs.length ? `Issues: ${errs.length} collision${errs.length === 1 ? '' : 's'}` : warns.length ? `Issues: ${warns.length} warning${warns.length === 1 ? '' : 's'}` : 'Issues: none';
+  $('issues-section').classList.toggle('has-errors', errs.length > 0);
+  if (errs.length) $('issues-section').open = true;
+  const opt = (label, key, title) => el('label', { class: 'check', title }, el('input', { type: 'checkbox', checked: prefs[key] !== false, on: { change: (e) => { prefs[key] = e.target.checked; savePrefs(); view.render(); } } }), label);
+  body.append(el('div', { class: 'row tight' }, opt('Device bodies', 'bodies', 'Show slide-in devices\' whole front view over the panel'), opt('Room behind', 'keepouts', 'Show the room each faceplate device needs behind the panel')));
+  if (!errs.length && !warns.length) { body.append(el('p', { class: 'small', text: 'No collisions, and every hole has its minimum web.' })); return; }
+  const pick = (ids) => () => { const real = ids.filter((i) => layout.items.some((it) => it.id === i)); if (real.length) app.select(real); };
+  body.append(el('ul', { class: 'issue-list' },
+    ...errs.map((q) => el('li', { class: 'err' }, el('button', { type: 'button', class: 'link', title: 'Select these items', on: { click: pick(q.ids) } }, q.message))),
+    ...warns.slice(0, 12).map((q) => el('li', { class: 'wrn' }, el('button', { type: 'button', class: 'link', on: { click: pick(q.ids || []) } }, q.message))),
+    warns.length > 12 ? el('li', { class: 'wrn', text: `...and ${warns.length - 12} more.` }) : ''));
+  if (errs.length) body.append(el('p', { class: 'small', text: 'Collisions block the laser files until you fix them, or tick "Export anyway" in Export.' }));
+}
+
+// ---- the enclosure: frame walls, base, back, tilt
+function renderEnclosureProps() {
+  const body = $('enclosure-body');
+  body.replaceChildren();
+  const e = layout.enclosure, u = units(), t = layout.machine.thickness;
+  const set = (fn) => edit(fn);
+  body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: e.enabled, on: { change: (ev) => set(() => { e.enabled = ev.target.checked; }) } }), 'Base and frame around the dashboard'));
+  if (!e.enabled) { body.append(el('p', { class: 'small', text: 'A box for the whole dashboard: walls all round the panel (round corners are cut as kerf-bent strips that bend from flat sheet), a base, a back brace or ribs, and a tilt so the panel leans back. All its parts are tiled to the bed and numbered.' })); return; }
+  const slides = layout.items.some((it) => it.kind === 'device' && devices.byId[it.device]?.kind === 'slide-in');
+  const C = enclosureCorners(layout);
+  body.append(
+    el('div', { class: 'field' }, el('span', { text: `Depth (${u})` }), lengthInput(e.depth, (v) => set(() => { e.depth = v; }), { min: 20 })),
+    el('div', { class: 'field' }, el('span', { text: `Rim (${u})` }), lengthInput(e.setback, (v) => set(() => { e.setback = v; }))),
+    el('div', { class: 'field' }, el('span', { text: 'Tilt (deg)' }), numberInput(e.tilt, (v) => set(() => { e.tilt = Math.min(45, v); }), { step: 1, label: 'Tilt in degrees' })),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: e.top, on: { change: (ev) => set(() => { e.top = ev.target.checked; }) } }), 'Top lip'),
+    el('div', { class: 'field' }, el('span', { text: 'Bottom' }), el('select', { 'aria-label': 'Bottom of the enclosure', on: { change: (ev) => set(() => { e.bottom = ev.target.value; }) } },
+      [['base', 'Base plate'], ['lip', 'Bottom lip'], ['none', 'Nothing']].map(([v, txt]) => el('option', { value: v, selected: e.bottom === v, disabled: v === 'lip' && (slides || e.tilt > 0) }, txt + (v === 'lip' && (slides || e.tilt > 0) ? ' (not with slide-ins or tilt)' : ''))))),
+    e.bottom === 'base' ? el('div', { class: 'field' }, el('span', { text: `Base depth (${u})` }), lengthInput(e.baseDepth, (v) => set(() => { e.baseDepth = v; }), { min: 40 })) : '',
+    el('div', { class: 'field' }, el('span', { text: 'Curves' }), seg([['kerf', 'Kerf-bent'], ['ribs', 'Ring stacks']], e.curve, (v) => set(() => { e.curve = v; }), 'How round corners are made')),
+    el('div', { class: 'field' }, el('span', { text: 'Back' }), seg([['none', 'None'], ['brace', 'Brace'], ['ribs', 'Ribs']], e.back, (v) => set(() => { e.back = v; }), 'Stiffening at the back')),
+    e.back === 'brace' ? el('div', { class: 'field' }, el('span', { text: `Brace (${u})` }), lengthInput(e.braceH, (v) => set(() => { e.braceH = v; }), { min: 20 })) : '',
+    el('h4', { text: 'Corners' }),
+    el('p', { class: 'small', text: 'Or drag the orange handles on the panel\'s corners. A corner can be round only where both of its walls are there.' }),
+    ...CORNER_NAMES.map((name, i) => el('div', { class: 'field' }, el('span', { text: name }),
+      C[i].exists ? el('div', { class: 'pair' },
+        seg([['hard', 'Hard'], ['round', 'Round']], e.corners[i].style, (v) => set(() => { e.corners[i] = { style: v, r: v === 'round' ? (e.corners[i].r || 40) : 0 }; }), `${name} corner`),
+        e.corners[i].style === 'round' ? lengthInput(e.corners[i].r, (v) => set(() => { e.corners[i].r = v; }), { min: 4 }) : el('span', { class: 'small', text: 'finger joint' }))
+        : el('span', { class: 'small', text: 'no wall on one side' }))));
+  // side view: the tilt, the walls' slanted lower ends and the base
+  const sv = el('div', { class: 'wall-top' });
+  sv.innerHTML = sideViewSVG(layout);
+  body.append(el('h4', { text: 'Side view' }), sv);
+  // the first kerf-bent strip, laid flat: the living hinge you will cut
+  const res = enclosureParts(layout, { thickness: t, kerf: layout.machine.kerf });
+  const bent = res.parts.find((p) => p.bends?.length);
+  if (bent) {
+    const fv = el('div', { class: 'wall-top hinge-view' });
+    fv.innerHTML = stripSVG(bent);
+    body.append(el('h4', { text: `${bent.id} laid flat (${Math.round(bent.length)} mm)` }), fv);
+  }
+  body.append(el('p', { class: 'small', text: `${res.parts.length} parts before splitting to the bed: ${res.parts.map((p) => `${p.id} ${p.name}`).join('; ')}.` }),
+    ...res.warnings.map((w) => el('p', { class: 'note', text: w })),
+    el('div', { class: 'row' }, el('button', { type: 'button', on: { click: open3D } }, '3D view...')));
+}
+
+// A flat strip as a small SVG (for the pane): outline, slits in orange, slots.
+function stripSVG(p) {
+  const W = 260, k = (W - 8) / p.length, H = p.height * k + 8;
+  const f = (v) => Math.round(v * 10) / 10;
+  const P = (pts) => pts.map(([x, y]) => `${f(4 + x * k)},${f(4 + y * k)}`).join(' ');
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${f(H)}" width="${W}" height="${f(H)}" role="img" aria-label="Frame strip laid flat, with its bending slits">`];
+  out.push(`<polygon points="${P(p.outline)}" fill="#2c3238" stroke="#d7dde3" stroke-width="0.8"/>`);
+  for (const l of p.cutLines) out.push(`<polyline points="${P(l)}" fill="none" stroke="#ff9f43" stroke-width="0.6"/>`);
+  for (const h of p.holes) if (h.type === 'poly') out.push(`<polygon points="${P(h.pts)}" fill="#0f1317" stroke="#9fd0ff" stroke-width="0.6"/>`);
+  out.push('</svg>');
+  return out.join('');
+}
+
+// The enclosure from the side (looking at the left wall): the panel leaning back, the wall, the base.
+function sideViewSVG(L) {
+  const e = L.enclosure, H = L.panel.height, D = e.depth, sb = e.setback || 0, th = (e.tilt * Math.PI) / 180;
+  const up = [-Math.sin(th), Math.cos(th)], back = [-Math.cos(th), -Math.sin(th)];
+  const P = (u, v) => [up[0] * u + back[0] * (v - sb), up[1] * u + back[1] * (v - sb)];   // world (h forward, height)
+  const wall = [P(slantU(0, sb, e.tilt), 0), P(H + (e.top ? L.machine.thickness : 0), 0), P(H + (e.top ? L.machine.thickness : 0), D), P(slantU(D, sb, e.tilt), D)];
+  const panel = [P(0, sb), P(H, sb), P(H, sb + L.machine.thickness), P(0, sb + L.machine.thickness)];
+  const pts = [...wall, ...panel];
+  const baseB = e.bottom === 'base' ? Math.max(e.baseDepth, (D - sb) / Math.cos(th) + 16) : 0;
+  const xs = [...pts.map((q) => q[0]), -baseB, 10], ys = [...pts.map((q) => q[1]), -4];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const Wpx = 260, k = Math.min((Wpx - 16) / (x1 - x0), 150 / (y1 - y0)), Hpx = (y1 - y0) * k + 16;
+  const X = (x) => 8 + (x - x0) * k, Y = (y) => Hpx - 8 - (y - y0) * k;
+  const poly = (q, fill, stroke) => `<polygon points="${q.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`;
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Wpx} ${Hpx.toFixed(1)}" width="${Wpx}" height="${Hpx.toFixed(1)}" role="img" aria-label="The enclosure from the side, the panel leaning back ${e.tilt} degrees">`];
+  out.push(`<line x1="${X(x0)}" y1="${Y(0)}" x2="${X(x1)}" y2="${Y(0)}" stroke="#555" stroke-width="1"/>`);
+  if (e.bottom === 'base') out.push(poly([[-baseB, 0], [Math.min(0, P(0, 0)[0]) + 6, 0], [Math.min(0, P(0, 0)[0]) + 6, -3], [-baseB, -3]], '#5b4d32', '#8b7a52'));
+  out.push(poly(wall, '#3a3326', '#c9a45c'), poly(panel, '#4ea1ff', '#9fd0ff'));
+  out.push('</svg>');
+  return out.join('');
 }
 
 function describeSelection() {
@@ -521,12 +643,31 @@ function renderDeviceSelection(body, it, xy) {
     g.unverified.length ? el('p', { class: 'note', text: `Not verified: ${g.unverified.join(', ')}. Measure your device and enter it with Measure it before cutting.` }) : '',
     mounts.length > 1 ? el('div', { class: 'field' }, el('span', { text: 'Fitted' }), el('select', { 'aria-label': 'How it is fitted', on: { change: (e) => edit(() => { it.mount = e.target.value; }) } },
       mounts.map((m) => el('option', { value: m, selected: m === it.mount }, MOUNT_LABEL[m])))) : el('p', { class: 'small', text: MOUNT_LABEL[mounts[0]] + (p.kind === 'slide-in' ? ': the slot is open at the panel\'s lower edge, so it stays on that edge.' : '.') }),
+    g.mount === 'open' ? earControls(it, p) : '',
+    ...g.problems.map((m2) => el('p', { class: 'note', text: m2 })),
     el('div', { class: 'field' }, el('span', { text: `X, Y (${u})` }), xy),
     el('div', { class: 'field' }, el('span', { text: `Size (${u})` }), el('span', { class: 'small', text: `${show(it.w, u)} x ${show(it.h, u)} (its real size)` })),
+    p.kind === 'slide-in' && g.body ? el('p', { class: 'small', text: `Its body stands ${show(g.body.h, u)} ${u} tall and ${show(g.body.w, u)} ${u} wide in front of the panel (the see-through shape over the panel): keep gauges and devices out of it.` }) : '',
     p.kind === 'slide-in' ? '' : el('div', { class: 'field' }, el('span', { text: 'Turn' }), rotateButtons([it])),
     el('p', { class: 'small', text: `Cuts: ${g.cuts.length} opening${g.cuts.length === 1 ? '' : 's'}, ${g.holes.length} screw hole${g.holes.length === 1 ? '' : 's'}${p.holes?.screw ? ` (${p.holes.screw})` : ''}. Behind the panel it needs ${show(g.keepout?.w || 0, u)} x ${show(g.keepout?.h || 0, u)} ${u}, ${show(g.keepout?.depth || 0, u)} ${u} deep (dotted box).` }),
     el('details', {}, el('summary', { text: 'Where these numbers come from' }), sourceList(sourcesUsed(p, it.mount))),
     el('div', { class: 'row' }, el('button', { type: 'button', title: 'Open the Measure it form with this device\'s numbers, to correct them with your own measurements', on: { click: () => openMeasure(p) } }, 'Measure it...')));
+}
+
+// "Open face with screw ears" settings for one device: ear radius (auto = 2.5 x the hole radius, at least the
+// hole radius plus the minimum web), the screw hole and the margin round the face.
+function earControls(it, p) {
+  const e = { ...EAR_DEFAULTS, ...(it.ears || {}) };
+  const R = earRadius(e, layout.machine.web);
+  const setE = (k) => (v) => edit(() => { it.ears = { ...(it.ears || {}), [k]: v }; });
+  return el('div', { class: 'ear-box' },
+    el('p', { class: 'small', text: 'One big opening shows the whole face; round ears reach in at each screw.' }),
+    el('div', { class: 'field' }, el('span', { text: 'Ear radius (mm)' }), el('div', { class: 'pair' },
+      numberInput(it.ears?.r || R, setE('r'), { step: 0.5, min: 1, label: 'Ear radius in mm' }),
+      el('button', { type: 'button', title: 'Back to the automatic size', disabled: !it.ears?.r, on: { click: () => edit(() => { const n2 = { ...(it.ears || {}) }; delete n2.r; it.ears = n2; }) } }, 'Auto'))),
+    el('div', { class: 'field' }, el('span', { text: 'Screw hole (mm)' }), numberInput(e.hole, setE('hole'), { step: 0.1, min: 1, label: 'Screw hole diameter in mm' })),
+    el('div', { class: 'field' }, el('span', { text: 'Face margin (mm)' }), numberInput(e.margin, setE('margin'), { step: 0.5, min: 0, label: 'Margin round the face in mm' })),
+    el('p', { class: 'small', text: `Ears ${R.toFixed(2)} mm: at least ${(R - e.hole / 2).toFixed(1)} mm of wood round each ${e.hole} mm hole (minimum web ${layout.machine.web} mm).${it.ears?.r && it.ears.r < e.hole / 2 + layout.machine.web ? ' Raised to keep the minimum web.' : ''}` }));
 }
 
 function renderPanelProps() {
@@ -605,7 +746,8 @@ function renderLaserProps() {
       el('button', { type: 'button', on: { click: () => edit(() => { layout.tiling.seamsY.push(Math.round(layout.panel.height / 2)); layout.tiling.seamsY.sort((a, b) => a - b); }) } }, '+ Seam \u2014'),
       el('button', { type: 'button', disabled: !layout.tiling.seamsX.length && !layout.tiling.seamsY.length, on: { click: () => edit(() => { layout.tiling.seamsX = []; layout.tiling.seamsY = []; }) } }, 'No seams')),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: prefs.showTiles, on: { change: (e) => { prefs.showTiles = e.target.checked; savePrefs(); computeOverlay(); view.render(); } } }), 'Show seams on the panel'),
-    el('p', { class: big.length ? 'note' : 'small', text: `${cells.length} tile${cells.length === 1 ? '' : 's'}${cells.length > 1 ? ` (${cells.map((c) => c.id).join(', ')})` : ''}: ${big.length ? `${big.map((b) => b.id).join(', ')} too big for the bed. Press Split to fit bed.` : 'every tile fits the bed.'}` }));
+    el('p', { class: big.length ? 'note' : 'small', text: `${cells.length} tile${cells.length === 1 ? '' : 's'}${cells.length > 1 ? ` (${cells.map((c) => c.id).join(', ')})` : ''}: ${big.length ? `${big.map((b) => b.id).join(', ')} too big for the bed. Press Split to fit bed.` : 'every tile fits the bed.'}` }),
+    el('p', { class: 'small', text: `On the bed (arrows on the panel): ${overlay.tiles.map((q) => `${q.id} ${q.fit === 'turned' ? '\u2194 turned' : q.fit ? '\u2195 as drawn' : 'too big'}${q.locked ? ' (locked)' : ''}`).join(', ')}.${passthroughOn(m) ? ' Passthrough: the arrow is the feed direction.' : ''}` }));
   const seamRows = [];
   for (const [axis, key, word] of [['x', 'seamsX', 'Across at'], ['y', 'seamsY', 'Down at']]) {
     layout.tiling[key].forEach((v, i) => seamRows.push(el('div', { class: 'field' }, el('span', { text: `${word}` }),
@@ -824,10 +966,18 @@ function renderPartsExport() {
   if (unv.length) box.append(el('div', { class: 'bad' }, el('p', { text: 'MEASURE BEFORE CUTTING:' }), el('ul', {}, unv.map((w) => el('li', { text: w.message })))));
   if (rest.length) box.append(el('div', { class: 'warn' }, el('p', { text: `${rest.length} warning${rest.length === 1 ? '' : 's'}:` }), el('ul', {}, rest.map((w) => el('li', { text: w.message })))));
   if (tooBig.length) box.append(el('p', { class: 'bad', text: `Too big for the bed: ${tooBig.map((q) => q.id).join(', ')}. Use Split to fit bed (Laser and tiles).` }));
+  const errs = proj.issues.filter((q) => q.level === 'error');
+  const blocked = errs.length > 0 && !exportOverride;
+  if (errs.length) {
+    box.append(el('div', { class: 'bad' }, el('p', { text: `${errs.length} collision${errs.length === 1 ? '' : 's'}: the laser files are blocked until you fix ${errs.length === 1 ? 'it' : 'them'} (see Issues):` }),
+      el('ul', {}, errs.map((q) => el('li', { text: q.message }))),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'export-override', checked: exportOverride, on: { change: (e) => { exportOverride = e.target.checked; renderPartsExport(); updateLaserWarnings(); } } }), 'Export anyway (I checked these)')));
+  }
+  $('laser-btn').disabled = blocked;
   const u = prefs.laserUnits;
   const one = (part) => download(fileName(`-${part.id}-${u}.svg`), new Blob([partSVG(part, layout.machine, { units: u, warn: unverifiedNote(proj) })], { type: 'image/svg+xml' }));
   box.append(el('div', { class: 'row' },
-    el('button', { type: 'button', id: 'nested-btn', class: 'primary', on: { click: () => {
+    el('button', { type: 'button', id: 'nested-btn', class: 'primary', disabled: blocked, on: { click: () => {
       download(fileName(`-sheets-${u}.svg`), new Blob([nestedSVG(proj.parts, layout.machine, { units: u }).svg], { type: 'image/svg+xml' }));
       $('export-msg').textContent = `Downloaded the nested sheets (${sheets.length}).`;
     } } }, 'Download nested sheets SVG'),
@@ -836,14 +986,19 @@ function renderPartsExport() {
       $('export-msg').textContent = 'Downloaded the assembly guide.';
     } } }, 'Download assembly guide SVG'),
     el('button', { type: 'button', id: 'print-guide-btn', title: 'Opens the guide in a new tab and asks to print it (choose Save as PDF for a PDF)', on: { click: () => printGuide(proj) } }, 'Print guide / PDF...'),
-    el('button', { type: 'button', id: 'all-parts-btn', on: { click: async () => {
+    el('button', { type: 'button', id: 'all-parts-btn', disabled: blocked, on: { click: async () => {
       for (const part of proj.parts) { one(part); await new Promise((r) => setTimeout(r, 350)); }
       $('export-msg').textContent = `Downloaded ${proj.parts.length} part files (your browser may ask to allow several downloads).`;
     } } }, `Download each part (${proj.parts.length})`)));
-  box.append(el('details', {}, el('summary', { text: 'Parts one by one' }),
+  const toggleLock = (pid, on) => {
+    edit(() => { const s2 = new Set(layout.tiling.locked || []); if (on) s2.add(pid); else s2.delete(pid); layout.tiling.locked = [...s2]; }, { props: true });
+    renderPartsExport();
+  };
+  box.append(el('details', { open: true, id: 'parts-one-by-one' }, el('summary', { text: 'Parts one by one (lock a part to keep it as drawn: grain direction or engraving)' }),
     el('ul', { class: 'parts-list' }, proj.parts.map((q) => el('li', {},
-      el('span', { text: `${q.id} ${q.name}${q.qty > 1 ? ` x${q.qty}` : ''}, ${Math.round(q.size.w)} x ${Math.round(q.size.h)} mm${q.fit ? '' : ' (TOO BIG)'}` }),
-      el('button', { type: 'button', on: { click: () => one(q) } }, 'SVG'))))));
+      el('span', { text: `${q.id} ${q.name}${q.qty > 1 ? ` x${q.qty}` : ''}, ${Math.round(q.size.w)} x ${Math.round(q.size.h)} mm, ${!q.fit ? 'TOO BIG' : q.fit === 'turned' ? 'turned 90' : 'as drawn'}` }),
+      el('label', { class: 'check', title: 'Lock rotation: never turn this part on the bed' }, el('input', { type: 'checkbox', 'data-lock': q.id, checked: !!q.locked, on: { change: (e) => toggleLock(q.id, e.target.checked) } }), 'lock'),
+      el('button', { type: 'button', disabled: blocked, on: { click: () => one(q) } }, 'SVG'))))));
 }
 
 function printGuide(proj) {
@@ -972,7 +1127,7 @@ async function open3D() {
     const { openPreview } = await import('./preview3d.js');
     preview?.dispose();
     preview = await openPreview($('view3d'), layout, { profiles, devices, state: gaugeState });
-    $('view3d-msg').textContent = 'Drag to turn, scroll to zoom. Grey boxes: room the device bodies need behind the panel.';
+    $('view3d-msg').textContent = 'Drag to turn, scroll to zoom. Grey boxes: room the devices need behind the panel; blue: slide-in devices standing in front.';
   } catch (err) { $('view3d-msg').textContent = `Could not show 3D: ${err.message}`; }
 }
 
@@ -1180,6 +1335,7 @@ function wire() {
   $('measure-download').addEventListener('click', () => { download('my-panels.json', new Blob([myPanelsJSON()], { type: 'application/json' })); $('measure-msg').textContent = 'Downloaded my-panels.json: put it in the profiles folder to keep your devices with the site.'; });
   $('measure-import').addEventListener('change', (e) => importMeasured(e.target));
   $('laser-btn').addEventListener('click', () => {
+    if (overlay.issues.some((q) => q.level === 'error') && !exportOverride) { $('export-msg').textContent = 'Blocked: fix the collisions first (Issues), or tick "Export anyway".'; return; }
     const { svg, warnings } = laserSVG(layout, laserOptions());
     download(fileName(`-laser-${prefs.laserUnits}.svg`), new Blob([svg], { type: 'image/svg+xml' }));
     $('export-msg').textContent = `Downloaded the laser SVG (${prefs.laserUnits})${warnings.length ? `; ${warnings.length} gauge(s) without a cutout` : ''}.`;

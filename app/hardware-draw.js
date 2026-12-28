@@ -86,6 +86,11 @@ const ART = {
     ctx.beginPath(); ctx.moveTo(w / 2, h); ctx.lineTo(w / 2, h * 0.62); ctx.stroke();
     ctx.lineWidth = 16; ctx.beginPath(); ctx.moveTo(w * 0.2, h * 0.75); ctx.quadraticCurveTo(w / 2, h * 0.5, w * 0.8, h * 0.75); ctx.stroke();
   },
+  'single-knob'(ctx, w, h) {
+    ctx.fillStyle = '#26292e'; rr(ctx, (w - 22.25) / 2, 3, 22.25, h - 6, 3); ctx.fill();      // the body on its flange
+    knob(ctx, w / 2, 18, 10); knob(ctx, w / 2, 18, 6.5);                                      // two knobs, one on the other
+    ctx.fillStyle = '#0b0c0e'; rr(ctx, w / 2 - 4.5, h - 9, 9, 3.2, 1.2); ctx.fill();          // the USB-C socket end
+  },
   'hotas-throttle'(ctx, w, h) {
     ctx.fillStyle = '#26292e'; rr(ctx, 8, 12, w - 16, h - 12, 10); ctx.fill();
     for (const x of [w * 0.38, w * 0.62]) { ctx.fillStyle = '#0b0c0e'; ctx.fillRect(x - 4, 24, 8, h - 34); ctx.fillStyle = '#3c4249'; rr(ctx, x - 18, 30, 36, 30, 8); ctx.fill(); }
@@ -104,12 +109,12 @@ function hatch(ctx) {
 
 // Draw a device item at s CSS px per mm (ctx translated to the panel's top-left).
 //   opts: { cutLines: draw the cut outline (red dashes), keepout: draw the body's footprint behind }
-export function drawDevice(ctx, it, p, s, { cutLines = false, keepout = false } = {}) {
+export function drawDevice(ctx, it, p, s, { cutLines = false, keepout = false, panelColor = '#20252b', web = 6 } = {}) {
   if (!p) {
     ctx.save(); ctx.strokeStyle = '#e03030'; ctx.setLineDash([4, 3]); ctx.strokeRect(it.x * s, it.y * s, it.w * s, it.h * s); ctx.restore();
     return;
   }
-  const g = deviceGeometry(it, p);
+  const g = deviceGeometry(it, p, { web });
   const face = p.kind === 'slide-in' ? { w: it.w, h: it.h } : { w: p.outline.w, h: p.outline.h };
   ctx.save();
   if (keepout && g.keepout) {
@@ -153,13 +158,33 @@ export function drawDevice(ctx, it, p, s, { cutLines = false, keepout = false } 
     ctx.fillText('MEASURE', face.w - bw / 2 - 1, 1 + bh * 0.55);
   }
   ctx.restore();
+  // open face with screw ears: the panel's ears reach over the faceplate's corners, a screw in each
+  if (g.ears.length) {
+    const op = g.cuts[0]?.shape;
+    ctx.save();
+    if (op?.type === 'poly') {
+      const xs = op.pts.map((q) => q[0]), ys = op.pts.map((q) => q[1]);
+      ctx.beginPath(); ctx.rect(Math.min(...xs) * s, Math.min(...ys) * s, (Math.max(...xs) - Math.min(...xs)) * s, (Math.max(...ys) - Math.min(...ys)) * s); ctx.clip();
+    }
+    for (const e of g.ears) {
+      ctx.fillStyle = panelColor; ctx.beginPath(); ctx.arc(e.cx * s, e.cy * s, e.r * s, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    for (const h of g.holes) {
+      ctx.fillStyle = SCREW; ctx.beginPath(); ctx.arc(h.cx * s, h.cy * s, Math.max(1.5, h.r * 1.6 * s), 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = '#4b525a'; ctx.lineWidth = Math.max(0.8, 0.5 * s); ctx.beginPath(); ctx.moveTo((h.cx - h.r) * s, h.cy * s); ctx.lineTo((h.cx + h.r) * s, h.cy * s); ctx.stroke();
+    }
+    ctx.restore();
+  }
   if (cutLines) {
     ctx.save();
     ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     for (const c of g.cuts) {
       const sh = c.shape;
       ctx.beginPath();
-      if (sh.type === 'circle') ctx.arc(sh.cx * s, sh.cy * s, sh.r * s, 0, 2 * Math.PI); else ctx.rect(sh.x * s, sh.y * s, sh.w * s, sh.h * s);
+      if (sh.type === 'circle') ctx.arc(sh.cx * s, sh.cy * s, sh.r * s, 0, 2 * Math.PI);
+      else if (sh.type === 'poly') { sh.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s))); ctx.closePath(); }
+      else ctx.rect(sh.x * s, sh.y * s, sh.w * s, sh.h * s);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -176,5 +201,50 @@ export function drawDeviceThumb(canvas, p) {
   ctx.save();
   ctx.translate((canvas.width - w * s) / 2, (canvas.height - h * s) / 2);
   drawDevice(ctx, { x: 0, y: 0, w, h, rot: 0, mount: p.kind === 'slide-in' ? 'slide' : 'front' }, p, s, {});
+  ctx.restore();
+}
+
+// The BODY of a slide-in device: its whole front view where it stands, in front of the panel and through its
+// slot, drawn see-through over the panel so you can see what it covers. Red when it collides with something.
+// Bodies resting on an estimate (where the device stands) are hatched. Panel coordinates at s px per mm.
+export function drawBody(ctx, it, p, s, { colliding = false, web = 6 } = {}) {
+  if (!p || p.kind !== 'slide-in') return;
+  const b = deviceGeometry(it, p, { web }).body;
+  if (!b) return;
+  const x = b.x * s, y = b.y * s, w = b.w * s, h = b.h * s;
+  ctx.save();
+  ctx.fillStyle = colliding ? 'rgba(255,60,60,0.20)' : 'rgba(120,170,230,0.13)';
+  ctx.strokeStyle = colliding ? '#ff4040' : 'rgba(150,195,245,0.85)';
+  ctx.lineWidth = colliding ? 2 : 1.2;
+  ctx.setLineDash([6, 4]);
+  ctx.fillRect(x, y, w, h); ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.setLineDash([]);
+  // a simple silhouette inside the envelope, so it reads as the device
+  ctx.fillStyle = colliding ? 'rgba(255,90,90,0.28)' : 'rgba(170,205,245,0.22)';
+  ctx.strokeStyle = colliding ? 'rgba(255,120,120,0.9)' : 'rgba(190,215,245,0.7)';
+  ctx.lineWidth = 1;
+  const shape = (fn) => { ctx.beginPath(); fn(); ctx.fill(); ctx.stroke(); };
+  if (b.art === 'yoke') {
+    shape(() => rr(ctx, x + w * 0.08, y + h * 0.62, w * 0.84, h * 0.38, 6));                       // the base
+    shape(() => ctx.rect(x + w * 0.44, y + h * 0.36, w * 0.12, h * 0.28));                          // the shaft housing
+    shape(() => { ctx.moveTo(x + w * 0.1, y + h * 0.42); ctx.quadraticCurveTo(x + w * 0.5, y + h * 0.18, x + w * 0.9, y + h * 0.42);
+      ctx.lineTo(x + w * 0.86, y + h * 0.02); ctx.lineTo(x + w * 0.74, y + h * 0.02); ctx.quadraticCurveTo(x + w * 0.5, y + h * 0.14, x + w * 0.26, y + h * 0.02);
+      ctx.lineTo(x + w * 0.14, y + h * 0.02); ctx.closePath(); });                                  // the yoke's horns
+  } else if (b.art === 'quadrant') {
+    shape(() => rr(ctx, x + w * 0.04, y + h * 0.55, w * 0.92, h * 0.45, 6));                       // the body
+    for (let i = 0; i < 6; i++) {                                                                  // levers in their sweep
+      const cx = x + w * (0.14 + i * 0.144);
+      shape(() => ctx.rect(cx - w * 0.012, y + h * 0.12, w * 0.024, h * 0.45));
+      shape(() => rr(ctx, cx - w * 0.04, y + h * 0.02, w * 0.08, h * 0.12, 3));
+    }
+  } else {
+    shape(() => rr(ctx, x + w * 0.06, y + h * 0.55, w * 0.88, h * 0.45, 8));
+    for (const f of [0.36, 0.64]) shape(() => rr(ctx, x + w * f - w * 0.1, y + h * 0.04, w * 0.2, h * 0.55, 10));
+  }
+  if (b.estimate || (p.sources?.[p.body?.placeSrc]?.kind === 'estimate')) {
+    const pat = hatch(ctx);
+    pat.setTransform?.(new DOMMatrix());
+    ctx.fillStyle = pat; ctx.globalAlpha = 0.35; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
+  }
   ctx.restore();
 }

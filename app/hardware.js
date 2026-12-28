@@ -12,13 +12,20 @@
 //     keepout: { w, h, depth, src },             // room the body and cables need behind the panel
 //     sources: { key: { kind: 'measured' | 'published' | 'estimate', title, url, note } },
 //   }
-//   Mount = { label, openings: [{ shape: 'rect' | 'circle', x, y, w, h, r | cx, cy, d, label, src }] }
+//   Mount = { label, openings: [{ shape: 'rect' | 'circle', x, y, w, h, r | cx, cy, d, label, src }], holeD, ears }
+//     open   = "open face with screw ears": the faceplate sits BEHIND the panel and one big opening shows its whole
+//              face (every button, knob and screen reachable); round ears stick into the opening at each screw,
+//              each with the screw hole at its center (how the owner's own dashboard is built)
 //     front  = the faceplate sits in FRONT of the panel; the body pokes through one big opening
 //     behind = the faceplate sits BEHIND the panel; a window for the screen and holes for knobs and buttons
+//     surface = screwed onto the panel's face (nothing cut but screw holes)
+//   holeD (optional) = the panel's screw hole for this mount when it differs from holes.d
+//   body (slide-in devices): { w, h, depthFront, depthBehind, src }: the device's overall size, standing on the
+//     surface the panel stands on; drawn over the panel face so you can see what it covers
 // Every number points at a source (`src`). A device is only as trustworthy as its least-sure number: anything
 // resting on an estimate is drawn hatched with a "MEASURE" badge and the laser export warns about it.
 
-import { r3 } from './geom.js';
+import { r3, arcPts, cleanPoly } from './geom.js';
 
 export const SOURCE_KINDS = ['measured', 'published', 'estimate'];
 export const KIND_LABEL = { measured: 'measured by owner', published: 'maker\'s published data', estimate: 'estimate, measure before cutting' };
@@ -38,7 +45,106 @@ const S = {
   specQuad: { kind: 'published', title: 'Maker\'s product page: quadrant 273 mm wide, 382 mm deep, 198 mm high', url: 'https://eu.flyhoneycomb.com/fr/products/bravo-throttle-quadrant' },
   est: { kind: 'estimate', title: 'Estimate: no published dimension found. Measure before cutting.' },
   estRetail: { kind: 'estimate', title: 'Estimate from a retail listing (225 x 185 x 170 mm). Measure before cutting.', url: 'https://www.redcorp.com/en/product/game-controller/logitech/g-saitek-pro-flight-x56-rhino-945-000059/31907734' },
+  tplKnob: { kind: 'published', title: 'Maker\'s dimension drawing, single knob controller (V100, 2019): four 3.00 mm holes 15.57 x 54.88 mm apart on a 61.38 mm base; body 22.25 mm wide, 54.85 mm tall with the knobs; screw-mount to a wooden panel (4 x M2.9 x 9.5 screws supplied). The panel gets 2.4 mm pilot holes for those self-tapping screws.', url: 'https://docs.siminnovations.com/knobster/mounting' },
+  tplKnobTraced: { kind: 'published', title: 'Maker\'s dimension drawing, single knob controller: base flange width (24.1 mm) scaled from the drawing against its labeled sizes (about +-0.5 mm)', url: 'https://docs.siminnovations.com/knobster/dimensions.pdf' },
 };
+
+// Ear settings for the "open face with screw ears" mount: the screw hole (M4 clearance 4.5 mm), the margin
+// around the face, and the ear radius: 2.5 x the hole radius, but never less than the hole radius plus the
+// minimum web, so the ring of material around each screw is at least one web wide.
+export const EAR_DEFAULTS = { hole: 4.5, margin: 1, r: null };
+export function earRadius(ears = {}, web = 6) {
+  const hole = ears.hole || EAR_DEFAULTS.hole;
+  const auto = Math.max(2.5 * (hole / 2), hole / 2 + web);
+  return ears.r ? Math.max(ears.r, hole / 2 + web) : auto;
+}
+
+// The opening for the "open face with screw ears" mount, in face coordinates: the face rectangle grown by
+// `margin`, with a round ear reaching into it at each screw. Where a screw is near the opening's edge the ear is a
+// circle cut off by the edge; farther in, a rounded tongue from the nearest edge. Returns { pts (one closed
+// outline, clockwise, y down), ears: [{ cx, cy, r }], problems }.
+export function earOpening(fw, fh, centers, R, margin = 1, step = 1) {
+  const x0 = -margin, y0 = -margin, x1 = fw + margin, y1 = fh + margin, W = x1 - x0, H = y1 - y0, P = 2 * (W + H);
+  const at = (s) => {
+    s = ((s % P) + P) % P;
+    if (s <= W) return [x0 + s, y0];
+    if (s <= W + H) return [x1, y0 + (s - W)];
+    if (s <= 2 * W + H) return [x1 - (s - W - H), y1];
+    return [x0, y1 - (s - 2 * W - H)];
+  };
+  const inside = ([x, y]) => x > x0 + 1e-9 && x < x1 - 1e-9 && y > y0 + 1e-9 && y < y1 - 1e-9;
+  const depth = ([x, y]) => Math.min(x - x0, x1 - x, y - y0, y1 - y);
+  const problems = [];
+  const intervals = [];
+  for (const [cx, cy] of centers) {
+    const d = { top: cy - y0, right: x1 - cx, bottom: y1 - cy, left: cx - x0 };
+    const near = Object.entries(d).sort((a, b) => a[1] - b[1])[0];
+    if (near[1] < 0) { problems.push(`a screw at ${r3(cx)}, ${r3(cy)} is outside the opening`); continue; }
+    if (near[1] > R) {
+      // a tongue from the nearest edge: along the edge, straight in, round the far side, straight out
+      const e = near[0];
+      const sc = e === 'top' ? cx - x0 : e === 'right' ? W + (cy - y0) : e === 'bottom' ? W + H + (x1 - cx) : 2 * W + H + (y1 - cy);
+      const a = at(sc - R), b = at(sc + R);
+      const tx = (b[0] - a[0]) / (2 * R), ty = (b[1] - a[1]) / (2 * R);       // travel direction along the edge
+      const c0 = [cx - tx * R, cy - ty * R], c1 = [cx + tx * R, cy + ty * R];
+      const a0 = Math.atan2(-ty, -tx);
+      // go round through the inward side: inward normal of a clockwise (y down) outline is (-ty, tx)
+      const nIn = [-ty, tx], mid = Math.atan2(nIn[1], nIn[0]);
+      let sweep = mid - a0; while (sweep <= -Math.PI) sweep += 2 * Math.PI; while (sweep > Math.PI) sweep -= 2 * Math.PI;
+      const arc = arcPts(cx, cy, R, a0, a0 + 2 * sweep, step);
+      intervals.push({ s0: sc - R, s1: sc + R, pts: [a, c0, ...arc.slice(1, -1), c1, b], c: [cx, cy] });
+      continue;
+    }
+    // the circle crosses the outline: find where, keep the arc that runs inside the opening
+    const hits = [];
+    const edge = (fixed, isX, lo, hi, toS) => {
+      const dd = isX ? fixed - cx : fixed - cy;
+      if (Math.abs(dd) >= R) return;
+      const h = Math.sqrt(R * R - dd * dd);
+      for (const v of [(isX ? cy : cx) - h, (isX ? cy : cx) + h]) if (v >= lo - 1e-9 && v <= hi + 1e-9) hits.push(toS(v));
+    };
+    edge(y0, false, x0, x1, (x) => x - x0);
+    edge(x1, true, y0, y1, (y) => W + (y - y0));
+    edge(y1, false, x0, x1, (x) => W + H + (x1 - x));
+    edge(x0, true, y0, y1, (y) => 2 * W + H + (y1 - y));
+    const ss = [...new Set(hits.map((v) => Math.round(v * 1e6) / 1e6))].sort((a, b) => a - b);
+    if (ss.length < 2) { problems.push(`an ear at ${r3(cx)}, ${r3(cy)} does not meet the opening's edge`); continue; }
+    // the boundary between consecutive hits is either inside the circle or outside; drop the longest outside gap
+    let best = -1, bi = -1;
+    for (let i = 0; i < ss.length; i++) {
+      const a = ss[i], b = i + 1 < ss.length ? ss[i + 1] : ss[0] + P;
+      const m = at((a + b) / 2);
+      if (Math.hypot(m[0] - cx, m[1] - cy) > R && b - a > best) { best = b - a; bi = i; }
+    }
+    const sOut = ss[bi], sIn = bi + 1 < ss.length ? ss[bi + 1] : ss[0] + P;     // the ear covers sIn .. sOut + P
+    const pIn = at(sIn), pOut = at(sOut);
+    const aIn = Math.atan2(pIn[1] - cy, pIn[0] - cx), aOut = Math.atan2(pOut[1] - cy, pOut[0] - cx);
+    let ccw = aOut - aIn; while (ccw < 0) ccw += 2 * Math.PI;
+    const cands = [aIn + ccw, aIn + ccw - 2 * Math.PI];
+    const pick = cands.map((a1) => ({ a1, m: [cx + R * Math.cos((aIn + a1) / 2), cy + R * Math.sin((aIn + a1) / 2)] }))
+      .filter((c) => inside(c.m)).sort((p, q) => depth(q.m) - depth(p.m))[0];
+    if (!pick) { problems.push(`an ear at ${r3(cx)}, ${r3(cy)} fills the opening`); continue; }
+    const arc = arcPts(cx, cy, R, aIn, pick.a1, step);
+    intervals.push({ s0: sIn, s1: sOut + (sOut < sIn ? P : 0), pts: [pIn, ...arc.slice(1, -1), pOut], c: [cx, cy] });
+  }
+  // walk the outline clockwise from a spot no ear covers, replacing each covered stretch with its ear
+  const covered = (s) => intervals.some((iv) => { const q = ((s - iv.s0) % P + P) % P; return q > 1e-9 && q < iv.s1 - iv.s0 - 1e-9; });
+  let start = 0;
+  for (const s of [W / 2, W + H / 2, W + H + W / 2, 2 * W + H + H / 2, 0, W, W + H, 2 * W + H]) if (!covered(s)) { start = s; break; }
+  const rel = (s) => ((s - start) % P + P) % P;
+  const ivs = intervals.map((iv) => ({ ...iv, r0: rel(iv.s0), r1: rel(iv.s0) + (iv.s1 - iv.s0) })).sort((a, b) => a.r0 - b.r0);
+  for (let i = 1; i < ivs.length; i++) if (ivs[i].r0 < ivs[i - 1].r1 - 1e-6) problems.push('two ears overlap: use a smaller ear radius');
+  const corners = [W, W + H, 2 * W + H, P].map((s) => rel(s)).sort((a, b) => a - b);
+  const pts = [at(start)];
+  let cur = 0;
+  for (const iv of ivs) {
+    for (const c of corners) if (c > cur + 1e-9 && c < iv.r0 - 1e-9) pts.push(at(start + c));
+    pts.push(...iv.pts);
+    cur = iv.r1;
+  }
+  for (const c of corners) if (c > cur + 1e-9 && c < P - 1e-9) pts.push(at(start + c));
+  return { pts: cleanPoly(pts), ears: intervals.map((iv) => ({ cx: iv.c[0], cy: iv.c[1], r: R })), problems };
+}
 
 // Holes on a rectangle centered in a w x h face, sx apart across and sy apart down.
 const centeredHoles = (w, h, sx, sy) => {
@@ -53,6 +159,7 @@ const longPanel = (id, name, repo, outline, extra = {}) => ({
   outline,
   holes: { d: 4.5, positions: centeredHoles(outline.w, outline.h, 274, 76), screw: 'M4 pan head', src: extra.holeSrc || 'sameMount' },
   mounts: {
+    open: { label: 'Open face with screw ears (behind the panel, everything reachable)', openings: [], ears: true },
     front: {
       label: 'Faceplate in front of the panel (body through one opening)',
       openings: [{ shape: 'rect', x: r3((outline.w - 262) / 2), y: r3((outline.h - 80) / 2), w: 262, h: 80, r: 2, label: 'rear body 261 x 79 (+1 mm clearance)', src: 'tplBody' }],
@@ -77,6 +184,7 @@ export const DEVICE_PROFILES = [
     outline: { w: 94, h: 85, r: 5, src: 'tplFipTraced' },
     holes: { d: 4.5, positions: centeredHoles(94, 85, 85, 76), screw: 'M4 pan head, plastic washers', src: 'tplFip' },
     mounts: {
+      open: { label: 'Open face with screw ears (behind the panel, everything reachable)', openings: [], ears: true },
       front: {
         label: 'Faceplate in front of the panel (body through one opening)',
         openings: [
@@ -126,33 +234,66 @@ export const DEVICE_PROFILES = [
     outline: { w: 273, h: 160, r: 0, src: 'specQuad' },
     slot: { width: 273, depth: 160, clearance: 3, src: 'estSlot' },
     keepout: { w: 273, h: 198, depth: 382, src: 'specQuad' },
+    // overall 273 x 198 mm from the front, 382 mm deep; about 80 mm of it is behind the panel (estimate)
+    body: { w: 273, h: 198, depthFront: 302, depthBehind: 80, src: 'specQuad', placeSrc: 'estPlace', art: 'quadrant' },
     holes: { d: 0, positions: [], src: 'specQuad' },
-    sources: { ...pick(['specQuad']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall width; how deep the slot must reach up the panel (160 mm used) is an estimate. Measure before cutting.' } },
+    sources: { ...pick(['specQuad', 'estPlace']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall width; how deep the slot must reach up the panel (160 mm used) is an estimate. Measure before cutting.' } },
   },
   {
     id: 'yoke', name: 'Yoke', repo: 'avioweave-yoke', kind: 'slide-in',
     outline: { w: 273, h: 150, r: 0, src: 'specYoke' },
     slot: { width: 273, depth: 150, clearance: 3, src: 'estSlot' },
     keepout: { w: 273, h: 208, depth: 410, src: 'specYoke' },
+    body: { w: 273, h: 208, depthFront: 330, depthBehind: 80, src: 'specYoke', placeSrc: 'estPlace', art: 'yoke' },
     holes: { d: 0, positions: [], src: 'specYoke' },
-    sources: { ...pick(['specYoke']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall base width; the slot depth (150 mm used) is an estimate. Measure before cutting.' } },
+    sources: { ...pick(['specYoke', 'estPlace']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall base width; the slot depth (150 mm used) is an estimate. Measure before cutting.' } },
   },
   {
     id: 'hotas-throttle', name: 'HOTAS throttle', repo: 'avioweave-hotas', kind: 'slide-in',
     outline: { w: 225, h: 120, r: 0, src: 'estRetail' },
     slot: { width: 225, depth: 120, clearance: 3, src: 'estRetail' },
     keepout: { w: 225, h: 170, depth: 185, src: 'estRetail' },
+    body: { w: 225, h: 170, depthFront: 135, depthBehind: 50, src: 'estRetail', placeSrc: 'estPlace', art: 'hotas' },
     holes: { d: 0, positions: [], src: 'estRetail' },
-    sources: pick(['estRetail']),
+    sources: pick(['estRetail', 'estPlace']),
+  },
+  {
+    id: 'single-knob', name: 'Single knob controller', repo: 'avioweave-knob', kind: 'faceplate',
+    // the base flange seen from the front, long side up: 24.1 x 61.38 mm; holes 15.57 x 54.88 mm apart
+    outline: { w: 24.1, h: 61.38, r: 2, src: 'tplKnobTraced' },
+    holes: { d: 2.4, positions: centeredHoles(24.1, 61.38, 15.57, 54.88), screw: 'M2.9 x 9.5 self-tapping (supplied)', src: 'tplKnob' },
+    mounts: {
+      surface: { label: 'Screwed onto the panel face (USB cable along the front)', openings: [] },
+      cable: { label: 'Screwed onto the face, USB cable through the panel', openings: [{ shape: 'rect', x: 4, y: 52, w: 16.1, h: 12, r: 2, label: 'USB-C plug and cable hole', src: 'estKnobUsb' }] },
+      behind: {
+        label: 'Behind the panel, knobs through one hole',
+        holeD: 3.2,
+        openings: [{ shape: 'circle', cx: 12.05, cy: 18, d: 24, label: 'knob hole (knobs about 20 mm across + 2 mm)', src: 'estKnobHole' }],
+      },
+    },
+    defaultMount: 'surface',
+    keepout: { w: 24.1, h: 61.38, depth: 60, src: 'estKnobKeep' },
+    sources: {
+      ...pick(['tplKnob', 'tplKnobTraced']),
+      estKnobUsb: { kind: 'estimate', title: 'USB-C plug position at the end of the body, from the drawing\'s side view; hole size an estimate. Measure before cutting.' },
+      estKnobHole: { kind: 'estimate', title: 'Knob stack position and diameter (about 20 mm) are not labeled on the drawing: estimates. Measure before cutting.' },
+      estKnobKeep: { kind: 'estimate', title: 'Keep-out behind the panel: screw tips, or the body (about 20 mm) plus a USB-C plug and cable bend when fitted behind (estimate).' },
+    },
   },
 ];
+S.estPlace = { kind: 'estimate', title: 'Assumed: the device stands on the same surface as the panel\'s lower edge, centered on its slot. Its height above the slot is the maker\'s overall height.' };
+for (const p of DEVICE_PROFILES) if (p.sources.estPlace === undefined && p.body) p.sources.estPlace = S.estPlace;
 
 const RANK = { measured: 0, published: 1, estimate: 2 };
 
-// Default mount for a device: slide-ins slide in; faceplates sit in front (the published case).
-export const defaultMount = (p) => (p.kind === 'slide-in' ? 'slide' : 'front');
+// Default mount for a device: slide-ins slide in; faceplates use their own default, else the open face with ears
+// when they have it (how the owner builds), else in front.
+export const defaultMount = (p) => (p.kind === 'slide-in' ? 'slide' : p.defaultMount && p.mounts?.[p.defaultMount] ? p.defaultMount : p.mounts?.open ? 'open' : Object.keys(p.mounts || {})[0] || 'front');
 export const mountsOf = (p) => (p.kind === 'slide-in' ? ['slide'] : Object.keys(p.mounts || {}));
-export const MOUNT_LABEL = { slide: 'Slides in from the panel\'s lower edge', front: 'Faceplate in front of the panel', behind: 'Faceplate behind the panel' };
+export const MOUNT_LABEL = {
+  slide: 'Slides in from the panel\'s lower edge', open: 'Open face with screw ears', front: 'Faceplate in front of the panel',
+  behind: 'Faceplate behind the panel (individual holes)', surface: 'Screwed onto the panel face', cable: 'On the face, cable through the panel',
+};
 
 // The size of the device item on the panel: the outline (for slide-ins, the slot plus clearance on both sides).
 export function deviceSize(p) {
@@ -166,7 +307,7 @@ export function sourcesUsed(p, mount = defaultMount(p)) {
   const add = (k) => { if (k) keys.add(k); };
   add(p.outline?.src);
   if (p.holes?.positions?.length) add(p.holes.src);
-  if (p.kind === 'slide-in') add(p.slot?.src);
+  if (p.kind === 'slide-in') { add(p.slot?.src); add(p.body?.placeSrc); }
   else for (const o of p.mounts?.[mount]?.openings || []) add(o.src);
   return [...keys].map((k) => ({ key: k, ...(p.sources?.[k] || { kind: 'estimate', title: `missing source "${k}"` }) }));
 }
@@ -200,16 +341,27 @@ function placeRect(item, p, o) {
 // Everything a device needs from the panel, in panel coordinates:
 //   { cuts: [{ shape, label, src }], holes: [circle], slot: { x, w, depth } | null, outline: rect, keepout: rect,
 //     status, unverified: [labels] }
-export function deviceGeometry(item, p) {
-  const mount = item.mount || defaultMount(p);
+//   ears (open mount): [{ cx, cy, r }]; body (slide-ins): the device's whole front view on the panel, a rect.
+//   opts.web: the minimum web (ear radius floor), opts.panelH: the panel's height (where the device stands).
+export function deviceGeometry(item, p, { web = 6 } = {}) {
+  const mount = p.kind === 'slide-in' ? 'slide' : (p.mounts?.[item.mount] ? item.mount : defaultMount(p));
   const status = statusOf(p, mount);
   const outline = { type: 'rect', x: item.x, y: item.y, w: item.w, h: item.h, r: p.outline?.r || 0 };
-  const out = { outline, cuts: [], holes: [], slot: null, keepout: null, status, mount, unverified: [] };
+  const out = { outline, cuts: [], holes: [], slot: null, keepout: null, body: null, ears: [], status, mount, unverified: [], problems: [] };
   const flag = (src, label) => { if ((p.sources?.[src]?.kind || 'estimate') === 'estimate' && !out.unverified.includes(label)) out.unverified.push(label); };
   if (p.kind === 'slide-in') {
     out.slot = { x: item.x, w: item.w, depth: item.h, y: item.y };
     out.cuts.push({ shape: { type: 'rect', x: item.x, y: item.y, w: item.w, h: item.h, r: 0 }, label: `${p.name} slot`, src: p.slot.src, slot: true });
     flag(p.slot.src, 'slot depth');
+  } else if (p.mounts?.[mount]?.ears) {
+    const e = { ...EAR_DEFAULTS, ...(item.ears || {}) };
+    const R = earRadius(e, web);
+    const op = earOpening(p.outline.w, p.outline.h, p.holes?.positions || [], R, e.margin);
+    const at = placer(item, p);
+    out.cuts.push({ shape: { type: 'poly', pts: op.pts.map(([x, y]) => at(x, y)) }, label: 'open face with screw ears', src: p.outline.src, ears: true });
+    for (const ear of op.ears) { const [cx, cy] = at(ear.cx, ear.cy); out.ears.push({ cx, cy, r: R }); out.holes.push({ type: 'circle', cx, cy, r: e.hole / 2 }); }
+    out.problems.push(...op.problems);
+    flag(p.outline?.src, 'outline'); if (p.holes?.positions?.length) flag(p.holes.src, 'screw holes');
   } else {
     for (const o of p.mounts?.[mount]?.openings || []) {
       const shape = o.shape === 'circle'
@@ -221,7 +373,7 @@ export function deviceGeometry(item, p) {
     const at = placer(item, p);
     for (const [x, y] of p.holes?.positions || []) {
       const [cx, cy] = at(x, y);
-      out.holes.push({ type: 'circle', cx, cy, r: p.holes.d / 2 });
+      out.holes.push({ type: 'circle', cx, cy, r: (p.mounts?.[mount]?.holeD || p.holes.d) / 2 });
     }
     if (p.holes?.positions?.length) flag(p.holes.src, 'screw holes');
   }
@@ -231,6 +383,14 @@ export function deviceGeometry(item, p) {
     const odd = ((item.rot || 0) / 90) % 2 === 1;
     const [kw, kh] = odd ? [k.h, k.w] : [k.w, k.h];
     out.keepout = { type: 'rect', x: item.x + item.w / 2 - kw / 2, y: p.kind === 'slide-in' ? item.y + item.h - kh : item.y + item.h / 2 - kh / 2, w: kw, h: kh, depth: k.depth };
+    if (p.kind === 'slide-in') out.keepout.depth = p.body?.depthBehind ?? k.depth;
+    // only the part of the device behind the panel: a surface-mounted knob keeps a thin box, open faces the body
+    if (p.kind !== 'slide-in' && mount === 'surface') out.keepout.depth = Math.min(out.keepout.depth, 10);
+  }
+  if (p.kind === 'slide-in') {
+    const b = p.body || { w: k?.w || item.w, h: k?.h || item.h, depthFront: 100, depthBehind: k?.depth || 100, src: p.slot.src };
+    const bottom = item.y + item.h;                  // the slot reaches the panel's lower edge: the device stands there
+    out.body = { type: 'rect', x: item.x + item.w / 2 - b.w / 2, y: bottom - b.h, w: b.w, h: b.h, depthFront: b.depthFront, depthBehind: b.depthBehind, src: b.src, art: b.art, estimate: (p.sources?.[b.src]?.kind || 'estimate') === 'estimate' };
   }
   return out;
 }
