@@ -43,7 +43,7 @@ export function homeCockpit({ devices = buildDevices(), profiles = buildProfiles
   add('text', { text: 'HOME COCKPIT', size: 6, x: 40, y: 298, w: 250, h: 10, align: 'center' });
   L.tiling.joint = 'puzzle';
   L.wall = { ...L.wall, enabled: true, points: wallShape('curved', L.panel.width, 110) };
-  L.enclosure = { ...L.enclosure, enabled: true, depth: 130, setback: 6, top: true, bottom: 'base', baseDepth: 240, tilt: 10,
+  L.enclosure = { ...L.enclosure, enabled: true, depth: 130, setback: 6, top: true, bottom: 'base', baseDepth: 340, tilt: 10,
     corners: [{ style: 'round', r: 40 }, { style: 'round', r: 40 }, { style: 'hard', r: 0 }, { style: 'hard', r: 0 }], curve: 'kerf', back: 'brace', braceH: 60 };
   const ctx = { profiles, devices };
   const r = autoSeams(L, { machine: L.machine, joint: L.tiling.joint, avoid: avoidBoxes(L, ctx), cuts: collectCuts(L, ctx) });

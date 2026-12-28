@@ -34,7 +34,10 @@ export function volumes(layout, { profiles, devices, web = 6 } = {}) {
       if (p.kind !== 'slide-in') out.push({ id: it.id, kind: 'face', rect: { x: it.x, y: it.y, w: it.w, h: it.h }, front: g.mount === 'front' || g.mount === 'surface' || g.mount === 'cable' ? 12 : 0, behind: g.mount === 'front' ? 0 : 6, own: it.id });
       for (const c of g.cuts) if (!c.slot) out.push({ id: it.id, kind: 'cut', rect: rectOf(c.shape), front: 0, behind: 0, own: it.id });
       if (g.keepout && p.kind !== 'slide-in') out.push({ id: it.id, kind: 'keepout', rect: rectOf(g.keepout), front: 0, behind: g.keepout.depth, own: it.id, name: p.name });
-      if (g.body) out.push({ id: it.id, kind: 'body', rect: rectOf(g.body), front: g.body.depthFront, behind: g.body.depthBehind, own: it.id, name: p.name, slot: { x: it.x, y: it.y, w: it.w, h: it.h } });
+      // a slide-in device in two parts: what stands on the pilot's side (handle, levers: the whole front view, up to
+      // the maker's height) and its housing behind/under the panel (through the slot, no taller than it)
+      if (g.body) out.push({ id: it.id, kind: 'body', rect: rectOf(g.body), front: g.body.depthFront, behind: 0, own: it.id, name: p.name, slot: { x: it.x, y: it.y, w: it.w, h: it.h } });
+      if (g.housing) out.push({ id: it.id, kind: 'housing', rect: rectOf(g.housing), front: 0, behind: g.housing.depth, own: it.id, name: p.name });
     } else if (it.kind === 'rect' && it.layer === 'cut') {
       out.push({ id: it.id, kind: 'cut', rect: { x: it.x, y: it.y, w: it.w, h: it.h }, front: 0, behind: 0, own: it.id });
     }
@@ -54,8 +57,8 @@ export function collisions(layout, ctx = {}) {
     seen.add(key);
     issues.push({ level, kind, ids, rect, message });
   };
-  const word = { gauge: 'gauge', cut: 'cutout', face: 'faceplate', keepout: 'body behind the panel', body: 'body' };
-  const movers = vols.filter((v) => v.kind === 'body' || v.kind === 'keepout');
+  const word = { gauge: 'gauge', cut: 'cutout', face: 'faceplate', keepout: 'body behind the panel', body: 'body on the pilot\'s side', housing: 'housing behind the panel' };
+  const movers = vols.filter((v) => v.kind === 'body' || v.kind === 'keepout' || v.kind === 'housing');
   for (const a of movers) {
     for (const b of vols) {
       if (b.own === a.own) continue;
@@ -65,7 +68,8 @@ export function collisions(layout, ctx = {}) {
       if (a.kind === 'keepout' && b.kind === 'gauge' && !(b.behind > 0)) continue;   // a picture-only gauge has nothing behind
       const ov = rectOverlap(a.rect, b.rect);
       if (!ov) continue;
-      if (b.kind === 'body' || b.kind === 'keepout') { if (a.own > b.own) continue; }        // report a pair once
+      if (a.kind === 'housing' && b.kind === 'cut') continue;                                  // behind the panel, under it
+      if (b.kind === 'body' || b.kind === 'keepout' || b.kind === 'housing') { if (a.own > b.own) continue; }   // report a pair once
       add('error', 'collision', [a.own, b.own], ov, `${a.own} (${a.name}): its ${word[a.kind]} runs into ${b.own}'s ${word[b.kind]} (${f1(ov.w)} x ${f1(ov.h)} mm).`);
     }
   }
@@ -92,7 +96,7 @@ export function collisions(layout, ctx = {}) {
       if (r.x < inner.x - 1e-6) out.push('left wall');
       if (r.x + r.w > inner.x + inner.w + 1e-6) out.push('right wall');
       if (walls.top && r.y < inner.y - 1e-6) out.push('top lip');
-      if ((walls.bottom || (enc.bottom === 'base' && a.kind === 'keepout')) && r.y + r.h > inner.y + inner.h + 1e-6) out.push(walls.bottom ? 'bottom lip' : 'base');
+      if ((walls.bottom || (enc.bottom === 'base' && a.kind === 'keepout')) && a.kind !== 'housing' && r.y + r.h > inner.y + inner.h + 1e-6) out.push(walls.bottom ? 'bottom lip' : 'base');
       for (const w of out) add('error', 'collision', [a.own, 'enclosure'], null, `${a.own} (${a.name}): its ${word[a.kind]} runs into the ${w}.`);
       if (a.behind > room + 1e-6 && enc.back === 'brace') {
         const H = layout.panel.height, braceH = Math.max(20, Math.min(enc.braceH || 60, H - 30));
@@ -112,7 +116,7 @@ export function collisions(layout, ctx = {}) {
 // keep-outs, or left out. Returns { xs, skipped: [x] }.
 export function placeRibs(layout, ctx = {}) {
   const W = layout.panel.width, t = ctx.thickness || 3.175;
-  const blocks = volumes(layout, ctx).filter((v) => (v.kind === 'keepout' || v.kind === 'body' || (v.kind === 'gauge' && v.behind > 0)) && v.behind > 0).map((v) => [v.rect.x - 4, v.rect.x + v.rect.w + 4]);
+  const blocks = volumes(layout, ctx).filter((v) => (v.kind === 'keepout' || v.kind === 'housing' || (v.kind === 'gauge' && v.behind > 0)) && v.behind > 0).map((v) => [v.rect.x - 4, v.rect.x + v.rect.w + 4]);
   const wanted = (layout.tiling?.seamsX?.length ? layout.tiling.seamsX : [W / 3, (2 * W) / 3]);
   const xs = [], skipped = [];
   for (const s of wanted) {

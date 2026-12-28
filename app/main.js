@@ -647,7 +647,7 @@ function renderDeviceSelection(body, it, xy) {
     ...g.problems.map((m2) => el('p', { class: 'note', text: m2 })),
     el('div', { class: 'field' }, el('span', { text: `X, Y (${u})` }), xy),
     el('div', { class: 'field' }, el('span', { text: `Size (${u})` }), el('span', { class: 'small', text: `${show(it.w, u)} x ${show(it.h, u)} (its real size)` })),
-    p.kind === 'slide-in' && g.body ? el('p', { class: 'small', text: `Its body stands ${show(g.body.h, u)} ${u} tall and ${show(g.body.w, u)} ${u} wide in front of the panel (the see-through shape over the panel): keep gauges and devices out of it.` }) : '',
+    p.kind === 'slide-in' && g.body ? el('p', { class: 'small', text: `Its housing slides in through the slot and sits behind and under the panel (${show(g.body.depthBehind, u)} ${u} deep). On the pilot's side its handle or levers stand ${show(g.body.h, u)} ${u} tall and reach ${show(g.body.depthFront, u)} ${u} out: that is the see-through shape over the panel, so keep gauges and devices out of it. The split is an estimate.` }) : '',
     p.kind === 'slide-in' ? '' : el('div', { class: 'field' }, el('span', { text: 'Turn' }), rotateButtons([it])),
     el('p', { class: 'small', text: `Cuts: ${g.cuts.length} opening${g.cuts.length === 1 ? '' : 's'}, ${g.holes.length} screw hole${g.holes.length === 1 ? '' : 's'}${p.holes?.screw ? ` (${p.holes.screw})` : ''}. Behind the panel it needs ${show(g.keepout?.w || 0, u)} x ${show(g.keepout?.h || 0, u)} ${u}, ${show(g.keepout?.depth || 0, u)} ${u} deep (dotted box).` }),
     el('details', {}, el('summary', { text: 'Where these numbers come from' }), sourceList(sourcesUsed(p, it.mount))),
@@ -1127,7 +1127,7 @@ async function open3D() {
     const { openPreview } = await import('./preview3d.js');
     preview?.dispose();
     preview = await openPreview($('view3d'), layout, { profiles, devices, state: gaugeState });
-    $('view3d-msg').textContent = 'Drag to turn, scroll to zoom. Grey boxes: room the devices need behind the panel; blue: slide-in devices standing in front.';
+    $('view3d-msg').textContent = 'Drag to turn, scroll to zoom. Grey: room behind the panel (device bodies, slide-in housings). Blue: slide-in handles and levers on the pilot\'s side.';
   } catch (err) { $('view3d-msg').textContent = `Could not show 3D: ${err.message}`; }
 }
 

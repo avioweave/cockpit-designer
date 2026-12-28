@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.1
+
+Fixes the 3D view's slide-in devices, which stood almost wholly in front of the panel under a caption that called
+them "room behind the panel".
+
+- A slide-in device (yoke, throttle quadrant, HOTAS throttle) is now two regions: its **housing**, which slides in
+  through the slot and sits behind and under the panel (no taller than the slot), drawn grey like the other
+  room-behind boxes; and its **handle or levers** on the pilot's side, drawn blue as in the 2D body layer. The split of
+  the maker's overall depth (yoke 270 behind + 140 in front of 410 mm; quadrant 290 + 92 of 382 mm) is a new, named
+  estimate, hatched and listed in every export. It replaces the old 80 mm behind / the rest in front.
+- Collisions treat the two regions apart: the pilot-side part against gauges, faces and the glareshield; the housing
+  against ribs, the brace and other room behind. Back ribs step round housings; the base notches are as deep as
+  each housing (the full-width sample's base is now 340 mm deep, so they fit).
+- The 3D caption says what the colors mean: grey behind the panel, blue on the pilot's side.
+- The right side wall was always there (the last piece of the kerf-bent frame strip, E1.4); the default camera looks
+  from the left-front, where the panel hides it. The browser test now also shoots the 3D view from the right-front.
+- Tests: 144 unit tests, browser checks for the caption and both front corners.
+
 ## 0.4.0
 
 Answers the owner's first build: boards turn to fit the bed, device bodies show (and collide) in 2D, a base and

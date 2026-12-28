@@ -234,8 +234,9 @@ export const DEVICE_PROFILES = [
     outline: { w: 273, h: 160, r: 0, src: 'specQuad' },
     slot: { width: 273, depth: 160, clearance: 3, src: 'estSlot' },
     keepout: { w: 273, h: 198, depth: 382, src: 'specQuad' },
-    // overall 273 x 198 mm from the front, 382 mm deep; about 80 mm of it is behind the panel (estimate)
-    body: { w: 273, h: 198, depthFront: 302, depthBehind: 80, src: 'specQuad', placeSrc: 'estPlace', art: 'quadrant' },
+    // overall 273 x 198 mm from the front, 382 mm deep (maker). The housing slides in through the slot and sits
+    // behind/under the panel; only the levers reach out on the pilot's side. The split is an estimate.
+    body: { w: 273, h: 198, depthFront: 92, depthBehind: 290, src: 'specQuad', splitSrc: 'estSplit', placeSrc: 'estPlace', art: 'quadrant' },
     holes: { d: 0, positions: [], src: 'specQuad' },
     sources: { ...pick(['specQuad', 'estPlace']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall width; how deep the slot must reach up the panel (160 mm used) is an estimate. Measure before cutting.' } },
   },
@@ -244,7 +245,8 @@ export const DEVICE_PROFILES = [
     outline: { w: 273, h: 150, r: 0, src: 'specYoke' },
     slot: { width: 273, depth: 150, clearance: 3, src: 'estSlot' },
     keepout: { w: 273, h: 208, depth: 410, src: 'specYoke' },
-    body: { w: 273, h: 208, depthFront: 330, depthBehind: 80, src: 'specYoke', placeSrc: 'estPlace', art: 'yoke' },
+    // 410 mm deep overall (maker): housing behind/under the panel, the shaft and handle out on the pilot's side
+    body: { w: 273, h: 208, depthFront: 140, depthBehind: 270, src: 'specYoke', splitSrc: 'estSplit', placeSrc: 'estPlace', art: 'yoke' },
     holes: { d: 0, positions: [], src: 'specYoke' },
     sources: { ...pick(['specYoke', 'estPlace']), estSlot: { kind: 'estimate', title: 'Slot: 273 mm width is the maker\'s overall base width; the slot depth (150 mm used) is an estimate. Measure before cutting.' } },
   },
@@ -253,7 +255,7 @@ export const DEVICE_PROFILES = [
     outline: { w: 225, h: 120, r: 0, src: 'estRetail' },
     slot: { width: 225, depth: 120, clearance: 3, src: 'estRetail' },
     keepout: { w: 225, h: 170, depth: 185, src: 'estRetail' },
-    body: { w: 225, h: 170, depthFront: 135, depthBehind: 50, src: 'estRetail', placeSrc: 'estPlace', art: 'hotas' },
+    body: { w: 225, h: 170, depthFront: 95, depthBehind: 90, src: 'estRetail', splitSrc: 'estSplit', placeSrc: 'estPlace', art: 'hotas' },
     holes: { d: 0, positions: [], src: 'estRetail' },
     sources: pick(['estRetail', 'estPlace']),
   },
@@ -281,8 +283,12 @@ export const DEVICE_PROFILES = [
     },
   },
 ];
+S.estSplit = { kind: 'estimate', title: 'How much of the overall depth is housing behind the panel and how much (handle or levers) reaches out on the pilot\'s side, and that the housing is no taller than the slot: estimates. Measure before cutting.' };
 S.estPlace = { kind: 'estimate', title: 'Assumed: the device stands on the same surface as the panel\'s lower edge, centered on its slot. Its height above the slot is the maker\'s overall height.' };
-for (const p of DEVICE_PROFILES) if (p.sources.estPlace === undefined && p.body) p.sources.estPlace = S.estPlace;
+for (const p of DEVICE_PROFILES) {
+  if (p.sources.estPlace === undefined && p.body) p.sources.estPlace = S.estPlace;
+  if (p.body?.splitSrc && !p.sources[p.body.splitSrc]) p.sources[p.body.splitSrc] = S[p.body.splitSrc];
+}
 
 const RANK = { measured: 0, published: 1, estimate: 2 };
 
@@ -391,6 +397,11 @@ export function deviceGeometry(item, p, { web = 6 } = {}) {
     const b = p.body || { w: k?.w || item.w, h: k?.h || item.h, depthFront: 100, depthBehind: k?.depth || 100, src: p.slot.src };
     const bottom = item.y + item.h;                  // the slot reaches the panel's lower edge: the device stands there
     out.body = { type: 'rect', x: item.x + item.w / 2 - b.w / 2, y: bottom - b.h, w: b.w, h: b.h, depthFront: b.depthFront, depthBehind: b.depthBehind, src: b.src, art: b.art, estimate: (p.sources?.[b.src]?.kind || 'estimate') === 'estimate' };
+    // the housing: the part behind/under the panel. It passes through the slot, so it is no taller than the slot
+    // opening (less the clearance) and no wider than the body; it stands on the table at the panel's lower edge.
+    const hh = Math.min(b.h, Math.max(10, item.h - (p.slot?.clearance || 0)));
+    out.housing = { type: 'rect', x: out.body.x, y: bottom - hh, w: b.w, h: hh, depth: b.depthBehind, src: b.splitSrc || b.src };
+    if (b.splitSrc) flag(b.splitSrc, 'front and back split');
   }
   return out;
 }

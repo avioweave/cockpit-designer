@@ -49,6 +49,9 @@ export async function openPreview(canvas, layout, ctx) {
   const slots = [];
   const cuts = collectCuts(layout, ctx);
   for (const c of cuts) if (c.kind === 'slot') slots.push({ x: c.shape.x, w: c.shape.w, depth: H - c.shape.y });
+  // each slot's device housing depth, so the base's notches match the parts list
+  const slideSlots = layout.items.filter((it) => it.kind === 'device' && ctx.devices?.byId[it.device]?.kind === 'slide-in')
+    .map((it) => ({ x: it.x, w: it.w, depth: it.h, depthBehind: ctx.devices.byId[it.device].body?.depthBehind ?? 80 }));
   const outline = tileOutline(layout, tileCells(layout, [], [])[0], [], slots);
   const shape = new T.Shape(outline.map(([x, y]) => new T.Vector2(x, Y(y))));
   for (const c of cuts) {
@@ -108,13 +111,19 @@ export async function openPreview(canvas, layout, ctx) {
         root.add(box);
       }
       if (g.body) {
-        // a slide-in device stands on the table: its body from depthFront in front to depthBehind behind
-        const b = g.body, dz = b.depthFront + b.depthBehind;
-        const box = new T.Mesh(new T.BoxGeometry(b.w, b.h, dz), new T.MeshStandardMaterial({ color: '#8fb3e0', transparent: true, opacity: 0.28, depthWrite: false }));
-        box.position.set(b.x + b.w / 2, b.h / 2, (b.depthFront - b.depthBehind) / 2);
-        world.add(box);
-        const edges = new T.LineSegments(new T.EdgesGeometry(box.geometry), new T.LineBasicMaterial({ color: '#b9d4f5' }));
-        edges.position.copy(box.position); world.add(edges);
+        // a slide-in device stands on the table at the panel's lower edge, in two parts: its housing behind/under
+        // the panel (grey, like the other room-behind boxes; through the slot, so no taller than it) and the part on
+        // the pilot's side (blue, as the 2D body layer: handle or levers, up to the maker's height)
+        const b = g.body, hs = g.housing;
+        const add = (w, h, d, x, y, z, color, line) => {
+          const box = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshStandardMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false }));
+          box.position.set(x, y, z);
+          world.add(box);
+          const edges = new T.LineSegments(new T.EdgesGeometry(box.geometry), new T.LineBasicMaterial({ color: line }));
+          edges.position.copy(box.position); world.add(edges);
+        };
+        if (hs) add(hs.w, hs.h, hs.depth, hs.x + hs.w / 2, hs.h / 2, -hs.depth / 2, '#8a929c', '#c3c9d0');
+        add(b.w, b.h, b.depthFront, b.x + b.w / 2, b.h / 2, b.depthFront / 2, '#8fb3e0', '#b9d4f5');
       }
     } else if (it.kind === 'text' || it.kind === 'line' || (it.kind === 'rect' && it.layer !== 'cut')) {
       // engraving as a pale picture on the face
@@ -199,7 +208,7 @@ export async function openPreview(canvas, layout, ctx) {
         root.add(new T.LineSegments(lg, slitMat));
       }
     }
-    const parts = enclosureParts(layout, { thickness: t3, kerf: 0, ribXs: enc.back === 'ribs' ? placeRibs(layout, { profiles: ctx.profiles, devices: ctx.devices, thickness: t3 }).xs : [], slots: slots.map((s) => ({ ...s, depthBehind: 80 })) }).parts;
+    const parts = enclosureParts(layout, { thickness: t3, kerf: 0, ribXs: enc.back === 'ribs' ? placeRibs(layout, { profiles: ctx.profiles, devices: ctx.devices, thickness: t3 }).xs : [], slots: slideSlots }).parts;
     const baseP = parts.find((p) => p.kind === 'frame-base');
     if (baseP) {
       const sh = new T.Shape(baseP.outline.map(([x, z]) => new T.Vector2(x, -z)));

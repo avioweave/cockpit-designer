@@ -8,7 +8,7 @@ import { collectCuts, avoidBoxes } from '../app/cuts.js';
 import { autoSeams, tileCells } from '../app/tiling.js';
 import { buildProject } from '../app/parts.js';
 import { partSVG, nest, nestedSVG, assemblyGuideSVG, turnPart } from '../app/export-parts.js';
-import { collisions, volumes } from '../app/collide.js';
+import { collisions, volumes, placeRibs } from '../app/collide.js';
 import { defaultEnclosure, enclosureParts, framePath, fingerProfile, slantU, cornerRadii, panelTabs } from '../app/enclosure.js';
 import { offsetPolyline } from '../app/joints.js';
 import { laserSVG } from '../app/svg-export.js';
@@ -117,6 +117,35 @@ test('collision: the yoke under an instrument is an error; moving it clears it',
   yoke.x = 380;
   issues = collisions(L, { profiles, devices });
   assert.deepEqual(issues.filter((q) => q.level === 'error'), []);
+});
+
+test('slide-in bodies: housing behind and under the panel (no taller than the slot), handles on the pilot\'s side', () => {
+  for (const [id, total] of [['yoke', 410], ['throttle-quadrant', 382]]) {
+    const p = devices.byId[id];
+    const L = createLayout({ panel: { width: 700, height: 300 } });
+    const it = makeItem(L, 'device', { device: id, x: 100, y: 0 });
+    it.y = 300 - it.h;
+    L.items.push(it);
+    const g = deviceGeometry(it, p);
+    // the maker's overall depth is split, most of it behind (the housing), the rest out toward the pilot
+    assert.equal(g.body.depthFront + g.body.depthBehind, total, id);
+    assert.ok(g.body.depthBehind > g.body.depthFront, `${id}: the housing is the bigger part`);
+    // the housing goes through the slot: inside it, standing on the panel's lower edge
+    assert.ok(g.housing.h <= it.h && near(g.housing.y + g.housing.h, 300) && g.housing.depth === g.body.depthBehind, id);
+    // the split is an estimate, so every export names it
+    assert.ok(g.unverified.includes('front and back split'), id);
+    assert.equal(p.sources[p.body.splitSrc].kind, 'estimate');
+    const v = volumes(L, { profiles, devices });
+    const body = v.find((q) => q.kind === 'body'), hs = v.find((q) => q.kind === 'housing');
+    assert.ok(body.front > 0 && body.behind === 0 && hs.front === 0 && hs.behind > 0, id);
+    // a back rib through the housing collides; the rib placer steps round it
+    L.enclosure = { ...defaultEnclosure(), enabled: true, depth: 130, back: 'ribs' };
+    const issues = collisions(L, { profiles, devices, ribs: [200] });
+    assert.ok(issues.some((q) => q.ids.includes('enclosure') && /housing behind the panel/.test(q.message)), JSON.stringify(issues));
+    L.tiling.seamsX = [200];
+    const xs = placeRibs(L, { profiles, devices }).xs;
+    assert.ok(xs.every((x) => x < hs.rect.x - 4 || x > hs.rect.x + hs.rect.w + 4), `${id}: ribs ${xs}`);
+  }
 });
 
 test('collision: device keep-outs, the glareshield and the enclosure', () => {

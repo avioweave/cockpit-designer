@@ -361,6 +361,12 @@ async function run(base, out) {
   await page.locator('#view3d-dialog').screenshot({ path: `${out}/glareshield-3d.png` });
   const lit = await page.evaluate(() => { const c = document.getElementById('view3d'); const g = document.createElement('canvas'); g.width = 120; g.height = 60; const x = g.getContext('2d'); x.drawImage(c, 0, 0, 120, 60); const d = x.getImageData(0, 0, 120, 60).data; const set = new Set(); for (let i = 0; i < d.length; i += 4) set.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4)); return set.size; });
   check('3D view draws the panel and glareshield', /Drag to turn/.test(msg3d) && lit > 30, `${msg3d} / ${lit} colors`);
+  check('3D caption names both regions: grey behind, blue on the pilot\'s side', /Grey: room behind the panel/.test(msg3d) && /Blue: slide-in handles and levers on the pilot's side/.test(msg3d), msg3d);
+  // both front corners: left-front (default) and right-front, so each side wall is seen from outside
+  await page.locator('#view3d-dialog').screenshot({ path: `${out}/enclosure-3d-left.png` });
+  await page.evaluate(() => { const v = window.designer.preview.view; v.yaw = -v.yaw; });
+  await wait(800);
+  await page.locator('#view3d-dialog').screenshot({ path: `${out}/enclosure-3d-right.png` });
   await page.keyboard.press('Escape');
   // Measure it: a measured device of yours
   await page.click('#measure-btn');

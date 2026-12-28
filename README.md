@@ -17,7 +17,7 @@ go over the top.
 
 **Live designer:** https://lewismoten.github.io/avioweave-cockpit-designer/ (any current browser; nothing to install)
 
-> Status: 0.4.0. 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
+> Status: 0.4.1. 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
 > working knobs and switches during Demo run, 15 vehicle presets and a full-width hardware sample, tiling with four
 > joint styles and tiles turned to fit, device bodies with collision checks, a base and frame with kerf-bent corners, a glareshield, laser SVG, nested sheets and an assembly guide, a 3D view, save and load in the
 > browser. Tested with unit tests and a headless Chromium test (see Tests). It draws pictures of instruments for
@@ -125,9 +125,12 @@ laser SVG.
 
 ### Device bodies and collisions
 
-A slide-in device (yoke, throttle quadrant, HOTAS throttle) stands on the table in front of the panel, and its body
-rises well above its slot. The 2D view draws that whole front view as a **see-through body** over the panel (from the
-maker's overall height; hatched where it is an estimate), so you see what it covers. *Room behind* (under Issues)
+A slide-in device (yoke, throttle quadrant, HOTAS throttle) stands on the table at the panel's lower edge. Its
+**housing** slides in through the slot and sits behind and under the panel (no taller than the slot); its **handle or
+levers** reach out on the pilot's side and rise well above the slot. The 2D view draws that pilot-side front view as a
+**see-through body** over the panel (from the maker's overall height; hatched where it is an estimate), so you see
+what it covers. How the maker's overall depth splits between housing and pilot side is an **estimate** (yoke 270 mm
+behind and 140 mm in front of 410; quadrant 290 and 92 of 382): measure yours. *Room behind* (under Issues)
 also outlines the room each faceplate needs behind the panel.
 
 **Issues** (top of the right side) lists every **collision**: a body or room-behind box overlapping a gauge, a
@@ -249,7 +252,11 @@ A radius under 6 x the material thickness gets a warning. Tabs on the fascia, si
 Every frame part (E numbers) is split to the bed with splice plates, turned to fit, numbered, and listed in the
 assembly guide, whose steps go base, walls, panel, glareshield.
 
-![The home cockpit in its enclosure in 3D: walls with kerf-bent top corners, base, the panel leaning back](docs/enclosure-3d.png)
+![The home cockpit in its enclosure in 3D from the left-front: walls with kerf-bent top corners, base, the panel leaning back, blue pilot-side handles and levers](docs/enclosure-3d.png)
+
+![The same from the right-front: the right side wall and its kerf-bent corner](docs/enclosure-3d-right.png)
+
+![From behind: grey slide-in housings behind the panel in the base's notches, the back brace](docs/enclosure-3d-back.png)
 
 ## Exports for large panels
 
@@ -267,8 +274,8 @@ assembly guide, whose steps go base, walls, panel, glareshield.
 ## 3D view
 
 **3D** in the header (or *3D view...* under Glareshield or Base and frame) shows the panel with its holes and screw
-ears, the gauges and devices on it, grey boxes for the room their bodies need behind it, the slide-in devices standing
-on the table, the glareshield with its LED light, and the whole enclosure: walls with their hinge slits, base, brace
+ears, the gauges and devices on it, **grey** boxes for the room behind the panel (device bodies and slide-in
+housings), **blue** boxes for the slide-in devices' handles and levers on the pilot's side, the glareshield with its LED light, and the whole enclosure: walls with their hinge slits, base, brace
 or ribs, leaning back at the tilt. Drag to turn it,
 scroll to zoom. three.js (vendored, MIT) loads only when you open it.
 

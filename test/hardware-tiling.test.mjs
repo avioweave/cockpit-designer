@@ -320,7 +320,7 @@ test('single-panel laser SVG: device cuts, slots notch the outline, unverified d
   assert.match(r.svg, /<path id="panel-outline" d="M/);
   assert.doesNotMatch(r.svg, /<rect id="panel-outline"/);
   assert.deepEqual(r.unverified.map((u) => u.id), ['d2']);
-  assert.match(r.svg, /MEASURE BEFORE CUTTING, these sizes are estimates: d2 Yoke \(slot depth\)\./);
+  assert.match(r.svg, /MEASURE BEFORE CUTTING, these sizes are estimates: d2 Yoke \(slot depth, front and back split\)\./);
   // the notch: the outline goes up the slot's side to the slot's top (y = 100)
   assert.match(r.svg, / 100 L/);
 });
