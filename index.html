@@ -95,6 +95,22 @@
       </div>
     </section>
     <section>
+      <h3>Pilot view (for AvioWeave Controls and the sim)</h3>
+      <p class="small">A cockpit config file: which vehicle this panel belongs to, where the pilot's eyes are, where they look, how far the head turns, and which on-screen knobs and switches do what. Import it in <a href="https://avioweave.github.io/controls/" target="_blank" rel="noopener">AvioWeave Controls</a> (Cockpit tab); the AvioWeave Sim then uses it for the cockpit view.</p>
+      <div class="row cockpit-row">
+        <label>Vehicle <select id="cockpit-vehicle"></select></label>
+        <label>Field of view <input id="cockpit-fov" type="number" min="20" max="120" step="1" class="num"> deg</label>
+        <label>Look down <input id="cockpit-pitch" type="number" min="-60" max="60" step="1" class="num"> deg</label>
+        <label>Eye to panel <input id="cockpit-distance" type="number" min="200" max="3000" step="10" class="num"> mm</label>
+        <label>Seat up <input id="cockpit-up" type="number" min="-1" max="1" step="0.01" class="num"> m</label>
+        <label>Seat back <input id="cockpit-back" type="number" min="-1" max="1" step="0.01" class="num"> m</label>
+      </div>
+      <div class="row">
+        <button id="cockpit-btn" type="button" class="primary">Download cockpit config</button>
+        <button id="copy-cockpit-btn" type="button">Copy cockpit config</button>
+      </div>
+    </section>
+    <section>
       <h3>Layout file (JSON)</h3>
       <div class="row">
         <button id="json-btn" type="button">Download layout JSON</button>

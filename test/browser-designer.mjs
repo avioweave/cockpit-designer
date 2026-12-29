@@ -6,7 +6,7 @@
 // every vehicle preset and a sheet of every designer gauge. Prints pass/fail; exits 1 on any failure.
 // require() honors NODE_PATH (ESM imports don't), so a shared Playwright install works.
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 // `node --test` loads every file in test/: do nothing unless run directly with a URL.
 if (process.argv[1]?.endsWith('browser-designer.mjs') && process.argv[2]) await run(process.argv[2], process.argv[3] || 'shots');
@@ -181,6 +181,23 @@ async function run(base, out) {
   // ---- 8b. knobs during Demo run; plain selection when it is off
   await page.selectOption('#preset-select', 'classic-trainer');
   await wait(300);
+  // ---- 8a. pilot view: the vehicle cockpit config for AvioWeave Controls and the sim
+  await page.click('#export-btn');
+  await wait();
+  check('pilot view picks the light single for the classic trainer', (await page.inputValue('#cockpit-vehicle')) === 'aircraft/fixed-wing/light-single');
+  check('pilot view defaults: 60 deg view, 8 deg down', (await page.inputValue('#cockpit-fov')) === '60' && (await page.inputValue('#cockpit-pitch')) === '8');
+  await page.locator('#cockpit-btn').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${out}/designer-pilot-view.png` });
+  const [ckDl] = await Promise.all([page.waitForEvent('download'), page.click('#cockpit-btn')]);
+  const cockpitText = readFileSync(await ckDl.path(), 'utf8');
+  const ck = JSON.parse(cockpitText);
+  writeFileSync(`${out}/classic-trainer.cockpit.json`, cockpitText);
+  check('cockpit config file name', /\.cockpit\.json$/.test(ckDl.suggestedFilename()), ckDl.suggestedFilename());
+  check('cockpit config: format, vehicle, eye', ck.format === 'avioweave-vehicle-cockpit' && ck.version === 1 && ck.vehicleType === 'aircraft/fixed-wing/light-single'
+    && ck.eye.fov === 60 && ck.eye.look.pitch === -8 && ck.eye.reference === 'vehicle-default');
+  const ckControls = ck.instruments.flatMap((i) => i.controls);
+  check('cockpit config maps MASTER to electrical.battery', ckControls.some((c) => c.field === 'master' && c.action === 'electrical.battery'));
+  await page.click('#export-dialog [data-close]');
   if ((await page.getAttribute('#demo-btn', 'aria-pressed')) !== 'true') await page.click('#demo-btn');
   await page.evaluate(() => window.designer.selection.clear());
   const knob = await page.evaluate(() => {

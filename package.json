@@ -1,6 +1,6 @@
 {
   "name": "@avioweave/cockpit-designer",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight simulator peripherals. Drag-and-drop dashboard designer with laser cut and engrave SVG export.",
   "type": "module",
   "private": true,

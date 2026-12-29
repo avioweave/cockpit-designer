@@ -194,6 +194,8 @@ export function normalizeLayout(input, { knownTypes, aliases } = {}) {
     wall: obj.wall && typeof obj.wall === 'object' ? obj.wall : undefined,
     machine: obj.machine || {},
     enclosure: obj.enclosure && typeof obj.enclosure === 'object' ? obj.enclosure : undefined,
+    // pilot-view settings of the cockpit config export (app/cockpit-config.js); kept only when present
+    ...(obj.cockpit && typeof obj.cockpit === 'object' && !Array.isArray(obj.cockpit) ? { cockpit: clone(obj.cockpit) } : {}),
   });
   for (const k of ['width', 'height']) {
     if (!finite(out.panel[k]) || out.panel[k] < 10 || out.panel[k] > 3000) throw new LayoutError(`Panel ${k} must be between 10 mm and 3 m.`);

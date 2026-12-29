@@ -420,6 +420,25 @@ A `device` item names a Your hardware device and how it is fitted (`front`, `beh
 `tiling` and `wall` are new in version 2; version 1 files load with the defaults.
 [`examples/`](examples/) has two complete layouts.
 
+## Pilot view: cockpit config for AvioWeave Controls and the sim
+
+**Export...** > *Pilot view* saves a **vehicle cockpit config** (`<panel>.cockpit.json`): which vehicle type the panel
+belongs to, where the pilot's eyes are, where they look, how far the head may turn, the panel's size, every gauge
+with its on-screen knobs and switches, and the AvioWeave Controls action each one does (the MASTER switch is
+`electrical.battery`, the gear handle `flight.gear`; a baro knob is panel only). Import it in
+[AvioWeave Controls](https://avioweave.github.io/controls/) (Cockpit tab): Controls shows which of your keys and USB
+controls work each on-screen control, and the [AvioWeave Sim](https://avioweave.github.io/sim/) uses the eye point,
+look direction and field of view for its cockpit camera of that vehicle (it keeps its own camera without one).
+
+- Vehicle: picked from the preset you started from (classic and glass trainers = light single, diesel locomotive,
+  car...), or chosen by hand.
+- Field of view (vertical), look down angle, eye-to-panel distance, and seat up/back offsets from the sim's own pilot
+  eye point. The defaults depend on the vehicle family (aircraft look 8 degrees down, cars 4, trains 3). These
+  settings are kept in the layout file (`cockpit`) so the next export starts from them.
+- The format is `avioweave-vehicle-cockpit` version 1, documented in Controls'
+  [COCKPIT-CONFIG.md](https://github.com/avioweave/controls/blob/main/docs/COCKPIT-CONFIG.md) with a
+  [JSON Schema](https://avioweave.github.io/controls/schema/vehicle-cockpit.v1.schema.json). Code: `app/cockpit-config.js`.
+
 ## Gauges
 
 The 29 gauges of the [AvioWeave Cockpit](https://github.com/avioweave/cockpit) library 0.2.1 come from
@@ -506,7 +525,8 @@ Then run the tests.
 ```sh
 npm test       # unit tests: snapping, undo/redo, model, laser SVG, profiles, storage, presets, gauges, catalog,
                # hardware profiles, web check, tiling, joints (kerf and fit), glareshield, part exports, repository checks,
-               # rotation, collisions, screw ears, the knob controller, the enclosure (test/v040.test.mjs)
+               # rotation, collisions, screw ears, the knob controller, the enclosure (test/v040.test.mjs),
+               # the pilot-view cockpit config export (test/cockpit-config.test.mjs)
 ```
 
 The browser test drives the real page in headless Chromium (Playwright): drag a gauge from the list, grid and edge

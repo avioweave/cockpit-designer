@@ -23,6 +23,7 @@ import { PanelView } from './view.js';
 import { panelPNG, panelSVG } from './picture.js';
 import { toMM, show, nudgeStep, MM_PER_IN } from './units.js';
 import { VERSION } from './version.js';
+import { cockpitConfig, VEHICLE_TYPES, guessVehicleType, pilotDefaults } from './cockpit-config.js';
 import { buildDevices, deviceGeometry, deviceSize, defaultMount, mountsOf, MOUNT_LABEL, KIND_LABEL, sourcesUsed, statusOf, profileFromForm, deviceProblems, EAR_DEFAULTS, earRadius } from './hardware.js';
 import { collisions, placeRibs } from './collide.js';
 import { enclosureParts, enclosureCorners, CORNER_NAMES, slantU } from './enclosure.js';
@@ -919,8 +920,28 @@ function laserOptions() {
   return { units: prefs.laserUnits, faceOutlines: prefs.faceOutlines, profiles, devices, isRound: (it) => !frameOf(it.type, it.options || {}) };
 }
 
+// ---------------- pilot view (vehicle cockpit config for AvioWeave Controls and the sim) ----------------
+let lastPreset = null;
+function fillPilot(p) {
+  $('cockpit-fov').value = p.fov; $('cockpit-pitch').value = -p.pitch; $('cockpit-distance').value = p.distance;
+  $('cockpit-up').value = p.up; $('cockpit-back').value = p.back;
+}
+function buildCockpit() {
+  const num = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) ? v : d; };
+  const type = $('cockpit-vehicle').value;
+  const d = pilotDefaults(type);
+  const pilot = { vehicleType: type, fov: num('cockpit-fov', d.fov), pitch: -num('cockpit-pitch', -d.pitch), distance: num('cockpit-distance', d.distance),
+    up: num('cockpit-up', 0), back: num('cockpit-back', 0) };
+  layout.cockpit = { vehicleType: type, fov: pilot.fov, pitch: pilot.pitch, distance: pilot.distance, up: pilot.up, back: pilot.back };
+  return cockpitConfig(layout, pilot, { titleOf: (t) => GAUGES[t]?.title, readsOf: (t) => GAUGES[t]?.reads, controlsOf },
+    { app: `AvioWeave Cockpit Designer ${VERSION}`, preset: lastPreset });
+}
+
 function openExport() {
   const d = $('export-dialog');
+  const type = guessVehicleType(layout, lastPreset);
+  $('cockpit-vehicle').value = type;
+  fillPilot({ ...pilotDefaults(type), ...(layout.cockpit && layout.cockpit.vehicleType === type ? layout.cockpit : {}) });
   document.querySelectorAll('[data-laser-units]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.laserUnits === prefs.laserUnits)));
   $('face-outlines').checked = prefs.faceOutlines;
   $('json-text').value = '';
@@ -1303,9 +1324,10 @@ function wire() {
       return;
     }
     const v = VEHICLES.find((x) => x.id === id);
+    lastPreset = id;
     replaceLayout(vehicleLayout(id), { message: `${v.name}: ${v.about} (Ctrl+Z goes back to your previous panel.)` });
   });
-  $('new-btn').addEventListener('click', () => replaceLayout(createLayout(), { message: 'New empty panel. Drag gauges in from the left. (Ctrl+Z goes back.)' }));
+  $('new-btn').addEventListener('click', () => replaceLayout((lastPreset = null, createLayout()), { message: 'New empty panel. Drag gauges in from the left. (Ctrl+Z goes back.)' }));
   $('undo-btn').addEventListener('click', undo);
   $('redo-btn').addEventListener('click', redo);
   $('save-btn').addEventListener('click', () => save());
@@ -1347,6 +1369,17 @@ function wire() {
   $('picture-svg-btn').addEventListener('click', () => {
     download(fileName('-picture.svg'), new Blob([panelSVG(layout, { state: gaugeState, devices })], { type: 'image/svg+xml' }));
     $('export-msg').textContent = 'Downloaded the picture SVG.';
+  });
+  $('cockpit-vehicle').append(...VEHICLE_TYPES.map((v) => el('option', { value: v.id }, v.name)));
+  $('cockpit-vehicle').addEventListener('change', () => fillPilot(pilotDefaults($('cockpit-vehicle').value)));
+  $('cockpit-btn').addEventListener('click', () => {
+    download(fileName('.cockpit.json'), new Blob([JSON.stringify(buildCockpit(), null, 2) + '\n'], { type: 'application/json' }));
+    $('export-msg').textContent = 'Downloaded the cockpit config. Import it in AvioWeave Controls, Cockpit tab.';
+  });
+  $('copy-cockpit-btn').addEventListener('click', async () => {
+    const text = JSON.stringify(buildCockpit(), null, 2);
+    try { await navigator.clipboard.writeText(text); $('export-msg').textContent = 'Copied the cockpit config.'; }
+    catch { const ta = $('json-text'); ta.value = text; ta.select(); $('export-msg').textContent = 'Your browser blocked copying: the cockpit config is selected in the box, press Ctrl+C.'; }
   });
   $('json-btn').addEventListener('click', () => {
     download(fileName('.json'), new Blob([JSON.stringify(layout, null, 2) + '\n'], { type: 'application/json' }));

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.2
+
+Exports the panel as a **vehicle cockpit config** for AvioWeave Controls and the sim.
+
+- **Export...** > *Pilot view*: vehicle type (from the preset you started from, or picked), field of view, look down
+  angle, eye-to-panel distance, seat up/back. *Download cockpit config* / *Copy cockpit config* write format
+  `avioweave-vehicle-cockpit` version 1 (spec and JSON Schema in AvioWeave Controls): the eye point as an offset from
+  the sim's own pilot eye, look direction, head limits, the panel size, every gauge with its on-screen controls and
+  the Controls action each one does, the USB hardware on the panel with its Controls device class, and the layout.
+- The pilot-view settings are kept in the layout (`cockpit`, optional; older layouts load as before).
+- Tests: 148 unit tests (test/cockpit-config.test.mjs); the browser test downloads a cockpit config.
+
 ## 0.4.1
 
 Fixes the 3D view's slide-in devices, which stood almost wholly in front of the panel under a caption that called

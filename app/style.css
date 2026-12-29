@@ -162,3 +162,7 @@ summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
   .palette, .props { border: 0; border-top: 1px solid var(--line); max-height: 50vh; }
   .group.demo { margin-left: 0; }
 }
+
+/* pilot view (cockpit config export) */
+.cockpit-row input.num { width: 5.5em; }
+.cockpit-row select { max-width: 16em; }
