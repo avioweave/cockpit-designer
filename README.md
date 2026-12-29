@@ -21,7 +21,7 @@ go over the top.
 
 **Live designer:** https://avioweave.github.io/cockpit-designer/ (any current browser; nothing to install)
 
-> Status: 0.4.1. 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
+> Status: 0.4.2 (pilot view export for AvioWeave Controls and the sim). 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
 > working knobs and switches during Demo run, 15 vehicle presets and a full-width hardware sample, tiling with four
 > joint styles and tiles turned to fit, device bodies with collision checks, a base and frame with kerf-bent corners, a glareshield, laser SVG, nested sheets and an assembly guide, a 3D view, save and load in the
 > browser. Tested with unit tests and a headless Chromium test (see Tests). It draws pictures of instruments for
