@@ -6,6 +6,8 @@ AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight
 collection of open-source libraries that connects physical flight simulator hardware to web browsers, enabling
 cross-platform cockpit integration without manufacturer-specific desktop software.
 
+**See the family together:** [AvioWeave Sim](https://github.com/lewismoten/avioweave-sim) is a browser sim where you drive and fly a real county (Warren County, Virginia). Live demo: https://lewismoten.github.io/avioweave-sim/
+
 This member is a **drag-and-drop dashboard designer**. Pick gauges, or the real flight hardware you own, from a
 list, drop them on a panel, and they snap into place. The gauges move while you work, so you see the finished
 dashboard. Start from one of 15 ready-made vehicle dashboards (airplanes, a helicopter, a balloon, a steamboat, a
