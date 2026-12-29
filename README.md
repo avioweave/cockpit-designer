@@ -1,3 +1,5 @@
+<a href="https://avioweave.github.io/"><img src="https://avioweave.github.io/brand/avioweave-icon-rounded.svg" width="32" height="32" alt="AvioWeave" align="left"></a>
+
 # AvioWeave Cockpit Designer
 
 ![AvioWeave Cockpit Designer: from browser to cockpit. A laser cutting instrument holes in a wooden panel.](docs/social-preview-640.jpg)
