@@ -6,7 +6,7 @@ AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight
 collection of open-source libraries that connects physical flight simulator hardware to web browsers, enabling
 cross-platform cockpit integration without manufacturer-specific desktop software.
 
-**See the family together:** [AvioWeave Sim](https://github.com/lewismoten/avioweave-sim) is a browser sim where you drive and fly a real county (Warren County, Virginia). Live demo: https://lewismoten.github.io/avioweave-sim/
+**See the family together:** [AvioWeave Sim](https://github.com/avioweave/sim) is a browser sim where you drive and fly a real county (Warren County, Virginia). Live demo: https://avioweave.github.io/sim/ All AvioWeave libraries: https://github.com/avioweave and https://avioweave.github.io/
 
 This member is a **drag-and-drop dashboard designer**. Pick gauges, or the real flight hardware you own, from a
 list, drop them on a panel, and they snap into place. The gauges move while you work, so you see the finished
@@ -17,7 +17,7 @@ holes, screw holes and outline, black engraving for your labels. A panel bigger 
 tiles with joints, and an assembly guide shows how they go together. An optional glareshield with an LED strip can
 go over the top.
 
-**Live designer:** https://lewismoten.github.io/avioweave-cockpit-designer/ (any current browser; nothing to install)
+**Live designer:** https://avioweave.github.io/cockpit-designer/ (any current browser; nothing to install)
 
 > Status: 0.4.1. 8 hardware devices, 59 gauges (29 from the AvioWeave Cockpit library 0.2.1, 30 added here),
 > working knobs and switches during Demo run, 15 vehicle presets and a full-width hardware sample, tiling with four
@@ -35,7 +35,7 @@ cockpit components into a unified experience.
 
 ## Using the designer
 
-Open the [live designer](https://lewismoten.github.io/avioweave-cockpit-designer/), or run it yourself through any
+Open the [live designer](https://avioweave.github.io/cockpit-designer/), or run it yourself through any
 static web server (it is plain files with relative paths, no build step):
 
 ```sh
@@ -420,7 +420,7 @@ A `device` item names a Your hardware device and how it is fitted (`front`, `beh
 
 ## Gauges
 
-The 29 gauges of the [AvioWeave Cockpit](https://github.com/lewismoten/avioweave-cockpit) library 0.2.1 come from
+The 29 gauges of the [AvioWeave Cockpit](https://github.com/avioweave/cockpit) library 0.2.1 come from
 its vendored `src/`: airspeed, attitude, altimeter, turn coordinator, heading indicator, vertical speed, clock and
 magnetic compass (Flight); HSI, VOR, ADF and autopilot (Navigation); PFD, MFD and engine strip (Glass displays);
 tachometer, oil, fuel, manifold pressure, fuel flow and EGT/CHT (Engine); ammeter/voltmeter, suction and the

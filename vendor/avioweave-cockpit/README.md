@@ -12,7 +12,7 @@ gauge, a long row for a wide screen...) in a small JSON config, then feed it pla
 heading...) and the needles move. Many instruments have **knobs and buttons that work like the real ones**. Plain
 JavaScript modules, no dependencies, no build step, and every gauge can be imported on its own.
 
-**Live demo:** https://lewismoten.github.io/avioweave-cockpit/ (any current browser; nothing to install)
+**Live demo:** https://avioweave.github.io/cockpit/ (any current browser; nothing to install)
 
 > Status: 0.2.1. 29 gauges (round instruments, radios, engine and electrical gauges, switches, an autopilot panel,
 > a glass flight display and a moving map), seven ready-made layouts, a demo with a pretend flight and a 3D
@@ -30,7 +30,7 @@ cockpit components into a unified experience.
 
 ## Try the demo
 
-Open the [live demo](https://lewismoten.github.io/avioweave-cockpit/), or run it yourself: open `index.html`
+Open the [live demo](https://avioweave.github.io/cockpit/), or run it yourself: open `index.html`
 through any web server (static files, relative paths):
 
 ```sh
@@ -73,15 +73,15 @@ Add `?preset=glass-trainer` (or any preset name) to the address to start with an
 
 ## Install
 
-The package name is **`@lewismoten/avioweave-cockpit`**. It is plain ES modules with no build step, so you can
+The package name is **`@avioweave/cockpit`**. It is plain ES modules with no build step, so you can
 also copy the `src/` folder into your project, or install straight from GitHub (it is not on the npm registry):
 
 ```sh
-npm install github:lewismoten/avioweave-cockpit#v0.2.1
+npm install github:avioweave/cockpit#v0.2.1
 ```
 
 ```js
-import { mount, PRESETS } from '@lewismoten/avioweave-cockpit';
+import { mount, PRESETS } from '@avioweave/cockpit';
 ```
 
 ## Put a dashboard on your page
@@ -112,19 +112,19 @@ Each gauge is its own module, and the core does not import any of them. `package
 gauge and `"sideEffects": false`, so a bundler keeps only what you import:
 
 ```js
-import { mount } from '@lewismoten/avioweave-cockpit/core';
-import airspeed from '@lewismoten/avioweave-cockpit/gauges/airspeed';
-import altimeter from '@lewismoten/avioweave-cockpit/gauges/altimeter';
+import { mount } from '@avioweave/cockpit/core';
+import airspeed from '@avioweave/cockpit/gauges/airspeed';
+import altimeter from '@avioweave/cockpit/gauges/altimeter';
 
 mount(el, { columns: 2, gauges: ['airspeed', 'altimeter'] }, { gauges: [airspeed, altimeter] });
 ```
 
-- `@lewismoten/avioweave-cockpit/core`: layout, config, state, `mount`, the registry (`registerGauge`, `drawGauge`,
+- `@avioweave/cockpit/core`: layout, config, state, `mount`, the registry (`registerGauge`, `drawGauge`,
   controls helpers), presets (just data), `dial`, `nav`. **No gauges.** Register the ones you use, or pass them in
   `mount(..., { gauges: [...] })`.
-- `@lewismoten/avioweave-cockpit/gauges/<type>`: one gauge (default export), e.g. `.../gauges/pfd`.
-- `@lewismoten/avioweave-cockpit/gauges/all`: opt-in: `ALL_GAUGES` and `registerAllGauges()`.
-- `@lewismoten/avioweave-cockpit` (the main entry, as in 0.1.0): everything, all gauges registered.
+- `@avioweave/cockpit/gauges/<type>`: one gauge (default export), e.g. `.../gauges/pfd`.
+- `@avioweave/cockpit/gauges/all`: opt-in: `ALL_GAUGES` and `registerAllGauges()`.
+- `@avioweave/cockpit` (the main entry, as in 0.1.0): everything, all gauges registered.
 - Also `.../gauges/registry`, `.../presets`, `.../nav`, `.../dial`.
 
 A unit test walks the imports of every gauge file and checks that none pulls in another gauge, and that the core
@@ -134,35 +134,35 @@ pulls in none.
 
 | Type | What | Import path | Controls (ids) |
 | --- | --- | --- | --- |
-| `airspeed` | Airspeed indicator | `@lewismoten/avioweave-cockpit/gauges/airspeed` | — |
-| `attitude` | Attitude indicator | `@lewismoten/avioweave-cockpit/gauges/attitude` | adjust |
-| `altimeter` | Altimeter | `@lewismoten/avioweave-cockpit/gauges/altimeter` | baro |
-| `turn-coordinator` | Turn coordinator | `@lewismoten/avioweave-cockpit/gauges/turn-coordinator` | — |
-| `heading` | Heading indicator (directional gyro) | `@lewismoten/avioweave-cockpit/gauges/heading` | align, bug |
-| `vertical-speed` | Vertical speed | `@lewismoten/avioweave-cockpit/gauges/vertical-speed` | — |
-| `tachometer` | Tachometer | `@lewismoten/avioweave-cockpit/gauges/tachometer` | — |
-| `fuel` | Fuel quantity | `@lewismoten/avioweave-cockpit/gauges/fuel` | — |
-| `oil` | Oil temperature and pressure | `@lewismoten/avioweave-cockpit/gauges/oil` | — |
-| `flaps` | Flap position | `@lewismoten/avioweave-cockpit/gauges/flaps` | — |
-| `clock` | Clock with stopwatch | `@lewismoten/avioweave-cockpit/gauges/clock` | stopwatch |
-| `compass` | Magnetic compass + deviation card | `@lewismoten/avioweave-cockpit/gauges/compass` | — |
-| `hsi` | Horizontal situation indicator | `@lewismoten/avioweave-cockpit/gauges/hsi` | course, bug |
-| `vor` | VOR / CDI | `@lewismoten/avioweave-cockpit/gauges/vor` | obs |
-| `adf` | ADF | `@lewismoten/avioweave-cockpit/gauges/adf` | card |
-| `ammeter` | Ammeter / voltmeter | `@lewismoten/avioweave-cockpit/gauges/ammeter` | — |
-| `suction` | Suction (vacuum) | `@lewismoten/avioweave-cockpit/gauges/suction` | — |
-| `egt-cht` | EGT / CHT | `@lewismoten/avioweave-cockpit/gauges/egt-cht` | — |
-| `manifold-pressure` | Manifold pressure | `@lewismoten/avioweave-cockpit/gauges/manifold-pressure` | — |
-| `fuel-flow` | Fuel flow | `@lewismoten/avioweave-cockpit/gauges/fuel-flow` | — |
-| `trim` | Elevator, rudder and aileron trim | `@lewismoten/avioweave-cockpit/gauges/trim` | elevator, aileron, rudder |
-| `annunciator` | Annunciator panel | `@lewismoten/avioweave-cockpit/gauges/annunciator` | test |
-| `gear-lights` | Landing gear lights + handle | `@lewismoten/avioweave-cockpit/gauges/gear-lights` | handle |
-| `autopilot` | Autopilot modes, bugs, readouts | `@lewismoten/avioweave-cockpit/gauges/autopilot` | ap, hdg, nav, apr, alt, vs, up, dn, hdgKnob, altKnob |
-| `switches` | Switch row | `@lewismoten/avioweave-cockpit/gauges/switches` | one per switch (its field name) |
-| `magnetos` | Magnetos / key | `@lewismoten/avioweave-cockpit/gauges/magnetos` | key |
-| `pfd` | Primary flight display (glass six pack) | `@lewismoten/avioweave-cockpit/gauges/pfd` | hdg, crs, alt, baro |
-| `mfd` | Moving map (MFD) | `@lewismoten/avioweave-cockpit/gauges/mfd` | rangeIn, rangeOut, orient |
-| `engine-strip` | Engine strip | `@lewismoten/avioweave-cockpit/gauges/engine-strip` | — |
+| `airspeed` | Airspeed indicator | `@avioweave/cockpit/gauges/airspeed` | — |
+| `attitude` | Attitude indicator | `@avioweave/cockpit/gauges/attitude` | adjust |
+| `altimeter` | Altimeter | `@avioweave/cockpit/gauges/altimeter` | baro |
+| `turn-coordinator` | Turn coordinator | `@avioweave/cockpit/gauges/turn-coordinator` | — |
+| `heading` | Heading indicator (directional gyro) | `@avioweave/cockpit/gauges/heading` | align, bug |
+| `vertical-speed` | Vertical speed | `@avioweave/cockpit/gauges/vertical-speed` | — |
+| `tachometer` | Tachometer | `@avioweave/cockpit/gauges/tachometer` | — |
+| `fuel` | Fuel quantity | `@avioweave/cockpit/gauges/fuel` | — |
+| `oil` | Oil temperature and pressure | `@avioweave/cockpit/gauges/oil` | — |
+| `flaps` | Flap position | `@avioweave/cockpit/gauges/flaps` | — |
+| `clock` | Clock with stopwatch | `@avioweave/cockpit/gauges/clock` | stopwatch |
+| `compass` | Magnetic compass + deviation card | `@avioweave/cockpit/gauges/compass` | — |
+| `hsi` | Horizontal situation indicator | `@avioweave/cockpit/gauges/hsi` | course, bug |
+| `vor` | VOR / CDI | `@avioweave/cockpit/gauges/vor` | obs |
+| `adf` | ADF | `@avioweave/cockpit/gauges/adf` | card |
+| `ammeter` | Ammeter / voltmeter | `@avioweave/cockpit/gauges/ammeter` | — |
+| `suction` | Suction (vacuum) | `@avioweave/cockpit/gauges/suction` | — |
+| `egt-cht` | EGT / CHT | `@avioweave/cockpit/gauges/egt-cht` | — |
+| `manifold-pressure` | Manifold pressure | `@avioweave/cockpit/gauges/manifold-pressure` | — |
+| `fuel-flow` | Fuel flow | `@avioweave/cockpit/gauges/fuel-flow` | — |
+| `trim` | Elevator, rudder and aileron trim | `@avioweave/cockpit/gauges/trim` | elevator, aileron, rudder |
+| `annunciator` | Annunciator panel | `@avioweave/cockpit/gauges/annunciator` | test |
+| `gear-lights` | Landing gear lights + handle | `@avioweave/cockpit/gauges/gear-lights` | handle |
+| `autopilot` | Autopilot modes, bugs, readouts | `@avioweave/cockpit/gauges/autopilot` | ap, hdg, nav, apr, alt, vs, up, dn, hdgKnob, altKnob |
+| `switches` | Switch row | `@avioweave/cockpit/gauges/switches` | one per switch (its field name) |
+| `magnetos` | Magnetos / key | `@avioweave/cockpit/gauges/magnetos` | key |
+| `pfd` | Primary flight display (glass six pack) | `@avioweave/cockpit/gauges/pfd` | hdg, crs, alt, baro |
+| `mfd` | Moving map (MFD) | `@avioweave/cockpit/gauges/mfd` | rangeIn, rangeOut, orient |
+| `engine-strip` | Engine strip | `@avioweave/cockpit/gauges/engine-strip` | — |
 
 ## The compass and the heading indicator
 
@@ -672,7 +672,7 @@ texture inside a 3D cockpit) without `mount()`.
 
 ## The 3D view in the demo
 
-The demo shows **Needle**, the low-wing trainer from [AvioWeave Hangar](https://github.com/lewismoten/avioweave-hangar)
+The demo shows **Needle**, the low-wing trainer from [AvioWeave Hangar](https://github.com/avioweave/hangar)
 v0.6.5, flying the pretend flight: position, height, heading, pitch, bank, the nose yawed by the left-turning
 tendency, propeller, flaps, gear and elevator trim all come from the same state as the gauges. Each switch on the
 switch row has its own effect on the model (`demo/model-state.js`): **AVIONICS 1** powers the hangar's avionics bus 1

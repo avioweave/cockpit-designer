@@ -1,5 +1,5 @@
 {
-  "name": "@lewismoten/avioweave-cockpit-designer",
+  "name": "@avioweave/cockpit-designer",
   "version": "0.4.1",
   "description": "AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight simulator peripherals. Drag-and-drop dashboard designer with laser cut and engrave SVG export.",
   "type": "module",
@@ -24,10 +24,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lewismoten/avioweave-cockpit-designer.git"
+    "url": "git+https://github.com/avioweave/cockpit-designer.git"
   },
-  "homepage": "https://lewismoten.github.io/avioweave-cockpit-designer/",
+  "homepage": "https://avioweave.github.io/cockpit-designer/",
   "bugs": {
-    "url": "https://github.com/lewismoten/avioweave-cockpit-designer/issues"
+    "url": "https://github.com/avioweave/cockpit-designer/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
