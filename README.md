@@ -2,6 +2,9 @@
 
 # AvioWeave Cockpit Designer
 
+<img src="icon.svg" width="72" height="72" alt="icon" align="right">
+
+
 ![AvioWeave Cockpit Designer: from browser to cockpit. A laser cutting instrument holes in a wooden panel.](docs/social-preview-640.jpg)
 
 AvioWeave Cockpit Designer. Part of the AvioWeave family of browser-based flight simulator peripherals. AvioWeave is a
